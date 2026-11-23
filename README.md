@@ -47,6 +47,14 @@ npm start
 Tauri/WebView2 负责桌面界面，Rust 进程直接运行本地后端；前端 JavaScript 和 Sunshine 的管理页面资源随应用提供，不需要 Node.js 运行时。
 应用无需前端开发服务器或云端账号。直接在普通浏览器打开渲染页不会获得桌面桥接权限。
 
+Windows 可双击项目根目录的 `build-windows.bat`，选择 EXE 安装程序、实验性 EXE 目录、
+MSIX 预览包或 MSIX 商店包，构建日志和结果路径显示在打开的终端窗口。
+首次使用需安装 Node.js、Rust 和 Visual Studio C++ 构建工具，并运行 `npm ci`；
+MSIX 还需要 Windows SDK，实验性 EXE 还需要下文的 MSYS2 UCRT64 依赖。
+构建前应备份 `src-tauri\resources` 等构建目录中的个人文件。
+EXE 安装程序和 MSIX 使用官方预编译 Sunshine；实验性 EXE 从子模块编译 Sunshine，
+但仍需要同目录的 DLL，并非静态链接。商店包未签名且不会自动上传。
+
 ```powershell
 npm test
 npm run lint
