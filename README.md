@@ -146,6 +146,8 @@ npm run dist:msix -- -IdentityName "<Package/Identity/Name>" -Publisher "<Packag
 
 该流程会提交商店审核；实际上架时间仍由 Microsoft 认证流程决定。Microsoft Store Developer CLI
 当前仅支持免费商品的自动更新。仅在所有需要发布的源代码与构建脚本都已提交后创建并推送 release tag。
+`third-party/Sunshine` 使用项目维护的 Sunshine fork；发布前必须确保主仓库锁定的子模块提交
+已推送到该 fork，且其嵌套子模块提交也可从各自的远端获取。
 macOS DMG 使用临时签名且不会公证；首次下载打开时，macOS 可能要求用户在系统设置中确认。
 
 商店版不会调用管理员提权或 PowerShell 防火墙脚本。
