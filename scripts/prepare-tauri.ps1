@@ -7,7 +7,7 @@ if (Test-Path -LiteralPath $resources) {
 }
 New-Item -ItemType Directory -Path $resources | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'native\bin') -Destination (Join-Path $resources 'native') -Recurse
-$hostSource = Join-Path $root 'host\bin'
+$hostSource = Join-Path $root 'host\bin-source'
 $hostDestination = Join-Path $resources 'host'
 New-Item -ItemType Directory -Path $hostDestination | Out-Null
 Get-ChildItem -LiteralPath $hostSource -Force |
@@ -16,4 +16,6 @@ Get-ChildItem -LiteralPath $hostSource -Force |
 $hostTools = Join-Path $resources 'host-tools'
 New-Item -ItemType Directory -Path $hostTools | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'app\host-firewall.ps1') -Destination $hostTools
+Copy-Item -LiteralPath (Join-Path $root 'app\host-firewall-check.ps1') -Destination $hostTools
+Copy-Item -LiteralPath (Join-Path $root 'app\installer-firewall.ps1') -Destination $hostTools
 Write-Output "Prepared native Tauri resources (no Node.js runtime): $resources"

@@ -155,8 +155,11 @@ playwright-report/
 native/.tools/
 native/build/
 native/build-embedded-ucrt64/
+native/installer-layout-*/
 native/bin/
 host/bin/
+host/bin-source/
+third-party/Sunshine/cmake-build-ucrt64-source/
 host/bin-macos/
 host/.sunshine-macos-*/
 host/bin-macos-local/

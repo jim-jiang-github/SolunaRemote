@@ -13,6 +13,11 @@ function runCheck(scenario) {
     $ErrorActionPreference = 'Stop'
     function Get-NetFirewallRule {
       param($PolicyStore, $Name)
+      if ('${scenario}' -eq 'access-denied') {
+        $errorRecord = [Management.Automation.ErrorRecord]::new([UnauthorizedAccessException]::new('Access is denied'), 'AccessDenied', [Management.Automation.ErrorCategory]::PermissionDenied, $null)
+        Write-Error -ErrorRecord $errorRecord
+        return
+      }
       if ('${scenario}' -eq 'query-error') { throw 'firewall query failed' }
       $hash = [Security.Cryptography.SHA256]::Create()
       try { $suffix = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes('c:\\app\\solunaremote.exe'))) -replace '-', '').Substring(0, 16) } finally { $hash.Dispose() }
@@ -83,7 +88,7 @@ test(
         "utf8",
       );
       const quote = (value) => value.replaceAll("'", "''");
-      const run = (conflict) =>
+      const run = (conflict, remove = false) =>
         spawnSync(
           "powershell.exe",
           [
@@ -97,10 +102,25 @@ test(
                     $hash=[Security.Cryptography.SHA256]::Create()
                     try { $suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath('${quote(app)}').ToLowerInvariant()))) -replace '-', '').Substring(0,16) } finally { $hash.Dispose() }
                     [pscustomobject]@{ Name="SolunaRemote-Integrated-TCP-$suffix"; Direction='Inbound'; Action='Allow'; Profile='Any' }
+                  } elseif (${remove ? "$true" : "$false"}) {
+                    $hash=[Security.Cryptography.SHA256]::Create()
+                    try { $suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath('${quote(app)}').ToLowerInvariant()))) -replace '-', '').Substring(0,16) } finally { $hash.Dispose() }
+                    foreach ($name in @("SolunaRemote-Integrated-TCP-$suffix", "SolunaRemote-Integrated-UDP-$suffix", "SolunaRemote-Access-TCP-$suffix", "SolunaRemote-Access-UDP-$suffix", 'OtherApp')) {
+                      [pscustomobject]@{ Name=$name; Direction='Inbound'; Action='Allow'; Profile='Any' }
+                    }
                   }
                 }
-                function Get-NetFirewallApplicationFilter { process { [pscustomobject]@{ Program='C:\\other\\sunshine.exe' } } }
-                function Get-NetFirewallPortFilter { process { [pscustomobject]@{ Protocol='TCP'; LocalPort=@('47984','47989','48010') } } }
+                function Get-NetFirewallApplicationFilter { process { [pscustomobject]@{ Program=$(if (${conflict ? "$true" : "$false"}) { 'C:\\other\\sunshine.exe' } elseif ($_.Name -like '*Integrated*') { '${quote(host)}' } else { '${quote(app)}' }) } } }
+                function Get-NetFirewallPortFilter { process {
+                  $ports = switch -Wildcard ($_.Name) {
+                    '*Integrated-TCP-*' { @('47984','47989','48010') }
+                    '*Integrated-UDP-*' { @('47998-48000','48002') }
+                    '*Access-TCP-*' { @('47991') }
+                    '*Access-UDP-*' { @('5353') }
+                  }
+                  [pscustomobject]@{ Protocol=$(if ($_.Name -like '*-TCP-*') { 'TCP' } else { 'UDP' }); LocalPort=@($ports) }
+                } }
+                function Remove-NetFirewallRule { process { Add-Content -LiteralPath '${quote(log)}' $_.Name } }
                 function New-NetFirewallRule {
                   param($Name,$DisplayName,$Direction,$Action,$Protocol,$LocalPort,$Program,$RemoteAddress,$Profile)
                   @{Name=$Name; Direction=$Direction; Action=$Action; Protocol=$Protocol; LocalPort=@($LocalPort); Program=$Program; RemoteAddress=$RemoteAddress; Profile=$Profile} |
@@ -108,7 +128,7 @@ test(
                 }
                 & {
                 ${script}
-                } -Executable '${quote(host)}' -AppExecutable '${quote(app)}'
+                } -Executable '${quote(host)}' -AppExecutable '${quote(app)}' ${remove ? "-Remove" : ""}
                 exit $LASTEXITCODE
               `,
           ],
@@ -140,6 +160,14 @@ test(
       const conflicting = run(true);
       assert.notEqual(conflicting.status, 0);
       assert.equal(fs.existsSync(log), false);
+      const removed = run(false, true);
+      assert.equal(removed.status, 0, removed.stderr);
+      const removedNames = fs.readFileSync(log, "utf8").trim().split(/\r?\n/);
+      assert.equal(removedNames.length, 4);
+      assert.ok(removedNames.every((name) => name.startsWith("SolunaRemote-")));
+      fs.unlinkSync(log);
+      assert.notEqual(run(true, true).status, 0);
+      assert.equal(fs.existsSync(log), false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -168,5 +196,6 @@ test(
       assert.equal(invalid.status, 3, scenario);
     }
     assert.notEqual(runCheck("query-error").status, 3);
+    assert.equal(runCheck("access-denied").status, 4);
   },
 );

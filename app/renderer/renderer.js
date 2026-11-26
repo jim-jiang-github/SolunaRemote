@@ -13,6 +13,8 @@
   let connectError = "";
   let localNetworkDenied = false;
   let hostTogglePending = false;
+  let hostStartupStage = "";
+  let hostStartupStartedAt = 0;
   let removeId = null;
   let toastTimer;
   let refreshing = false;
@@ -99,6 +101,10 @@
     const remoteActive = state.host?.remoteActive === true;
     const remoteStatusError = state.host?.remoteStatusError;
     remoteAlert.hidden = !remoteActive && !remoteStatusError;
+    content.hidden = remoteActive;
+    document.documentElement.dataset.remoteControlActive = String(remoteActive);
+    document.querySelector("#remote-control-alert-title").textContent =
+      remoteActive ? "有人正在远程控制本机" : "无法确认远程连接状态";
     document.querySelector("#remote-control-alert-detail").textContent =
       remoteStatusError && !remoteActive
         ? "无法确认远程连接状态；如有疑虑，请立即停止本机共享。"
@@ -211,7 +217,7 @@
             <div class="local-password-field"><label for="local-password">访问密码<span>${access.passwordConfigured ? (access.passwordMode === "temporary" ? "临时密码 · 重启刷新" : "固定密码") : "请设置一个访问密码"}</span></label><div class="password-input-wrap"><input id="local-password" name="password" type="${localPasswordVisible ? "text" : "password"}" required maxlength="128" autocomplete="new-password" placeholder="${access.passwordConfigured ? "••••••••" : "输入本设备的连接密码"}" value="${escape(localPassword)}" ${disabled(running || busy)} /><button class="password-visibility" type="button" data-action="show-host-password" aria-label="${localPasswordVisible ? "隐藏密码" : "显示密码"}" title="${localPasswordVisible ? "隐藏密码" : "显示密码"}" ${disabled(!access.passwordConfigured && !localPassword)}>${icon(localPasswordVisible ? "eye-off" : "eye")}</button></div></div>
             <button class="button secondary" type="submit" ${disabled(running || busy)}>设置固定密码</button>
           </form>
-          <p class="assist-inline-note">${running ? "其他设备现在可以使用本设备 ID 与访问密码连接。" : "开启前须设置访问密码；首次开启可能需要系统管理员授权。仅允许本地子网连接。"}</p>
+          <p class="assist-inline-note" role="status" aria-live="polite">${hostTogglePending && hostStartupStage ? `${escape(hostStartupStage)} · 已等待 ${Math.max(0, Math.floor((Date.now() - hostStartupStartedAt) / 1000))} 秒。首次启动可能较慢，请勿重复点击。` : running ? "其他设备现在可以使用本设备 ID 与访问密码连接。" : state.host.firewallManagedByInstaller ? "安装时已配置局域网规则，开启共享无需管理员授权。仅允许本地子网连接。" : "开启前须设置访问密码；便携版首次开启可能需要系统管理员授权。仅允许本地子网连接。"}</p>
         </div>
       </section>
       <section class="assist-panel partner-assist">
@@ -292,13 +298,13 @@
       <div class="host-panel"><span class="host-icon">${icon("sun")}</span><div><h2>${escape(state.local.hostname)} · ${labels[h.phase] || "未知状态"}</h2><p>${h.available ? "内置 Sunshine 服务端 · 应用管理生命周期" : "缺少内置共享引擎，请重新准备完整发行包"}</p></div>${button(running ? "停止本机共享" : "开启本机共享", running ? "host-stop" : "host-start", running ? "secondary" : "primary", "sun", disabled(busy || !h.available))}</div>
       ${h.error || h.access.error ? `<div class="device-notice warning">${icon("help")}<span>${escape(h.error || h.access.error)}</span></div>` : ""}
       <div class="host-panel"><div><h2>本机设备码：<span id="host-device-code">${escape(h.access.code)}</span></h2><p>${h.access.passwordConfigured ? "访问密码已设置，不在界面回显。" : "先设置访问密码，再开启共享。"}</p></div></div>
-      <div id="host-controls"><div class="guide-step"><span class="step-number">01</span><div><h3>开启共享</h3><p>${macOS ? "若系统防火墙已开启，请允许 SolunaRemote.app 入站连接；应用不会代替你修改系统设置。" : "首次开启可能需要系统管理员授权，以便为本地子网配置必要的防火墙规则。"}</p></div></div>
+      <div id="host-controls"><div class="guide-step"><span class="step-number">01</span><div><h3>开启共享</h3><p>${macOS ? "若系统防火墙已开启，请允许 SolunaRemote.app 入站连接；应用不会代替你修改系统设置。" : h.firewallManagedByInstaller ? "安装时已配置局域网规则，开启共享无需管理员授权。" : "便携版首次开启可能需要系统管理员授权，以便为本地子网配置必要的防火墙规则。"}</p></div></div>
       <div class="guide-step"><span class="step-number">02</span><div><h3>设置访问密码</h3><p>另一台电脑输入本机设备 ID 与此密码即可连接。密码无需复杂度组合，非空即可（最多 128 个字符）。应用会自动使用系统默认网络；默认网络变化后，重新保存访问密码即可。修改密码前须停止共享；下次开启共享会撤销以前的客户端授权。</p><form id="host-password-form"><label>本机访问密码<input name="password" type="password" required maxlength="128" autocomplete="new-password" ${disabled(running || busy)} /></label><button class="button secondary" type="submit" ${disabled(running || busy)}>保存访问密码</button></form></div></div>${macOSPermissions}</div>
       <p class="scope-note">共享默认关闭，不注册系统服务、不安装驱动。关闭应用会停止本机共享；配对与配置保存在当前用户的数据目录中。UPnP 已禁用，管理接口仅允许本机访问。仅在有权控制的设备上使用。</p>`;
   }
 
   function guide() {
-    return `<div class="page-heading"><div><h1>连接指南</h1><p>两台电脑，同一个 SolunaRemote 程序。</p></div></div><div class="guide-step"><span class="step-number">01</span><div><h3>被控电脑</h3><p>设置访问密码并开启共享，首次开启时按提示批准系统管理员授权。将本机设备 ID 与密码提供给有权访问的人。</p></div></div><div class="guide-step"><span class="step-number">02</span><div><h3>控制电脑</h3><p>点击连接，输入对方的 9 位设备 ID 与访问密码。程序自动选择系统默认网络，并在后台完成设备验证；无需配对码或组播发现。</p></div></div><div class="guide-step"><span class="step-number">03</span><div><h3>退出与排障</h3><p>Ctrl + Alt + F12 或会话控制中心可断开连接。停止共享或关闭应用会停止被控访问。默认仅允许本地子网连接；跨子网需要另行配置网络路由和防火墙。没有云注册、公网中转或独立软件安装。</p></div></div>`;
+    return `<div class="page-heading"><div><h1>连接指南</h1><p>两台电脑，同一个 SolunaRemote 程序。</p></div></div><div class="guide-step"><span class="step-number">01</span><div><h3>被控电脑</h3><p>设置访问密码并开启共享。${state.host.firewallManagedByInstaller ? "安装时已完成局域网规则配置，开启共享无需管理员授权。" : "首次开启请按实际提示完成系统权限设置。"}将本机设备 ID 与密码提供给有权访问的人。</p></div></div><div class="guide-step"><span class="step-number">02</span><div><h3>控制电脑</h3><p>点击连接，输入对方的 9 位设备 ID 与访问密码。程序自动选择系统默认网络，并在后台完成设备验证；无需配对码或组播发现。</p></div></div><div class="guide-step"><span class="step-number">03</span><div><h3>退出与排障</h3><p>Ctrl + Alt + F12 或会话控制中心可断开连接。停止共享或关闭应用会停止被控访问。默认仅允许本地子网连接；跨子网需要另行配置网络路由和防火墙。没有云注册、公网中转或独立软件安装。</p></div></div>`;
   }
 
   function renderContent() {
@@ -335,6 +341,11 @@
     const recheck = document.querySelector("#firewall-recheck");
     const errorField = document.querySelector("#firewall-error");
     hostTogglePending = true;
+    hostStartupStage = "正在准备开启共享";
+    hostStartupStartedAt = Date.now();
+    const progressTimer = window.setInterval(() => {
+      if (hostTogglePending) renderContent();
+    }, 1000);
     recheck.disabled = true;
     errorField.textContent = "";
     renderContent();
@@ -357,7 +368,8 @@
       }
       if (
         ["macos", "windows"].includes(state.platform) &&
-        !state.host.firewallManagedByPackage
+        !state.host.firewallManagedByPackage &&
+        !state.host.firewallManagedByInstaller
       ) {
         const allowed = await window.lan.call("hostFirewallStatus");
         if (retrying && !dialog.open) return;
@@ -365,6 +377,9 @@
           throw new Error("无法读取防火墙状态，请稍后重新检查。");
         if (!allowed) {
           if (state.platform === "windows") {
+            document.querySelector("#firewall-title").textContent =
+              "允许这台电脑接受局域网协助";
+            document.querySelector("#firewall-uac-guide").hidden = false;
             document.querySelector("#firewall-description").textContent =
               "首次共享需要管理员授权，为 SolunaRemote 和内置共享引擎添加内网入站规则。只允许所需端口和本地子网，不会关闭防火墙或开放 Web 管理端口。";
             document.querySelector("#firewall-help").textContent =
@@ -384,6 +399,13 @@
           }
         }
       }
+      if (retrying && state.platform === "windows") {
+        recheck.textContent = "等待 Windows 授权…";
+        document.querySelector("#firewall-help").textContent =
+          "接下来会出现 Windows 用户账户控制提示。确认应用是你刚启动的 SolunaRemote 后，可选择“是”继续；选择“否”会取消共享。";
+      }
+      hostStartupStage = "正在启动共享引擎";
+      renderContent();
       await window.lan.call("hostStart");
       if (dialog.open) dialog.close();
       notify(
@@ -396,7 +418,10 @@
       else throw error;
     } finally {
       hostTogglePending = false;
+      hostStartupStage = "";
+      window.clearInterval(progressTimer);
       recheck.disabled = false;
+      if (state.platform === "windows") recheck.textContent = "授权并开启共享";
       renderContent();
     }
   }
@@ -735,6 +760,13 @@
   }
   window.lan.onState(applyState);
   window.lan.onEngine((event) => {
+    if (event.hostStartup) {
+      if (hostTogglePending) {
+        hostStartupStage = event.hostStartup;
+        renderContent();
+      }
+      return;
+    }
     if (event.started || event.progress) {
       if (event.warning) notify(event.warning);
       return;

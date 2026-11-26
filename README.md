@@ -47,13 +47,41 @@ npm start
 Tauri/WebView2 负责桌面界面，Rust 进程直接运行本地后端；前端 JavaScript 和 Sunshine 的管理页面资源随应用提供，不需要 Node.js 运行时。
 应用无需前端开发服务器或云端账号。直接在普通浏览器打开渲染页不会获得桌面桥接权限。
 
-Windows 可双击项目根目录的 `build-windows.bat`，选择 EXE 安装程序、实验性 EXE 目录、
-MSIX 预览包或 MSIX 商店包，构建日志和结果路径显示在打开的终端窗口。
+Windows 双击项目根目录的 `build-windows.bat` 会直接从源码构建 EXE 安装包，
+不再弹出构建选择或确认窗口，也不提供官方预编译 Sunshine 选项。
+构建日志和结果路径显示在当前终端，安装包位于 `src-tauri\target\x86_64-pc-windows-gnu\release\bundle\nsis`。
+启动后立即显示提示；安装包和 embedded 构建都显示内嵌引擎的 7 个阶段，编译命令运行时每 15 秒报告当前阶段和耗时，
+同时保留编译器原始输出，完成后显示总耗时和产物路径。
+需要便携内嵌目录时可在终端运行 `.\build-windows.bat -Mode embedded`；
+需要其他包格式时可运行
+`.\build-windows.bat -Mode preview` 或 `.\build-windows.bat -Mode store -Version 1.0.3.0`；
+这些入口同样从源码构建 Sunshine。
 首次使用需安装 Node.js、Rust 和 Visual Studio C++ 构建工具，并运行 `npm ci`；
-MSIX 还需要 Windows SDK，实验性 EXE 还需要下文的 MSYS2 UCRT64 依赖。
+MSIX 还需要 Windows SDK，所有 Windows 包都需要下文列出的 MSYS2 UCRT64 依赖。
+embedded 的 GNU 构建使用 MSYS2 Perl；MSVC 安装包构建需要 Windows 原生 Perl。
+MSVC 构建脚本会检测 `OPENSSL_SRC_PERL`、本地工具目录、默认安装目录和 PATH；
+未找到时自动下载并校验便携版 Strawberry Perl 到 `native\.tools\strawberry-perl`，无需管理员权限。
+首次下载约 300 MB，需要联网；后续复用本地工具。Perl 类型必须匹配构建目标；不下载 Sunshine 官方 EXE。
 构建前应备份 `src-tauri\resources` 等构建目录中的个人文件。
-EXE 安装程序和 MSIX 使用官方预编译 Sunshine；实验性 EXE 从子模块编译 Sunshine，
-但仍需要同目录的 DLL，并非静态链接。商店包未签名且不会自动上传。
+Windows EXE 安装程序、MSIX 和直接运行目录均从 `third-party\Sunshine` 锁定的源码子模块编译 Sunshine，
+不下载或打包 Sunshine 官方预编译 EXE。Windows EXE 安装包只含一个项目 EXE：
+主机和串流引擎由源码编译为 `soluna-host.dll`、`soluna-stream.dll`，由 SolunaRemote
+自身的内部子进程按需加载，不再打包 `sunshine.exe`、独立串流 EXE 或旧主机 Web UI 资源。
+必要的着色器、封面、运行时 DLL 和第三方许可证仍随安装包保留，不能删除。
+EXE 安装包使用按计算机安装：安装时请求一次 Windows 管理员授权，在已安装路径配置并验证
+局域网防火墙规则；失败时明确中止，不写入已授权标记。卸载时只清理此安装路径对应的规则。
+安装版开启共享不再查询系统防火墙或重复提权；应用仍以普通用户权限运行，不注册系统服务。
+升级旧独立引擎安装版时，安装器先移除旧引擎规则及旧资源目录，再安装内嵌引擎并为
+`solunaremote.exe` 配置规则；若旧版缺少清理脚本，请先卸载旧版，不会静默保留冲突规则。
+安装器和卸载器复用 APP 图标。检测到已有同版本或更早版本的安装时，欢迎页显示更新提示及原安装目录，
+点击「下一步」直接覆盖更新，不再重复选择目录，也不会先卸载或清除 AppData 中的配置。
+首次安装仍可选择目录；安装了更新版本时保留原有降级确认流程。
+安装页面基于 `src-tauri\windows\installer.nsi`（Tauri bundler 2.10.4 模板）定制；
+升级 Tauri 工具链时须同步检查上游模板，保留 WebView2、运行中进程检查和卸载行为。
+组织策略或安装后更改的防火墙规则仍可能阻止连接，此时请联系 IT 或重新运行安装包。
+共享启动时显示实际阶段和等待时间；配置、引擎就绪、管理凭据和旧配对清理仍在用户桌面会话内执行。
+GitHub Actions 另会生成 Windows embedded ZIP，其中 Sunshine 在 SolunaRemote 进程中运行；
+商店包未签名且不会自动上传。
 
 ```powershell
 npm test
@@ -73,9 +101,9 @@ npm run dist:tauri
 
 `dist:tauri` 生成 `src-tauri\target\release\bundle\nsis` 下的安装包，随包带有
 原生客户端和 Sunshine 引擎；发行包不携带 Node.js runtime、`node_modules` 或 JavaScript 后端；用户数据仍存于 `%APPDATA%\SolunaRemote`。
-Windows 直接运行目录必须同时包含 `SolunaRemote.exe`、同级的
-`libssl-3-x64.dll`、`libcrypto-3-x64.dll` 和 `vcruntime140.dll`，以及完整的 `resources` 目录。
-其中两个 OpenSSL DLL 应与构建 Rust 应用时使用的版本一致，不能只依赖开发机的 PATH。
+Windows Rust 应用将 OpenSSL 静态编入主程序；原生串流引擎所需的 OpenSSL DLL 随
+`resources\native` 一起打包，避免应用启动时依赖主程序旁的 `libssl-3-x64.dll`。
+直接运行目录还需包含 `vcruntime140.dll` 和完整的 `resources` 目录。
 准备好原生引擎、Sunshine 和 Tauri 资源后，可以不使用 Node.js 或安装包构建新的直接运行目录：
 
 ```powershell
@@ -84,8 +112,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-direct.ps1 -Ou
 
 输出目录必须尚不存在，避免覆盖已有文件。
 
-实验性的 Windows 单 EXE、按需加载核心 DLL 的构建使用 MSYS2 UCRT64（含 GCC、CMake、Ninja、
-SDL2 及 Sunshine 的构建依赖）和 Rust GNU 主机工具链：
+Windows Sunshine 源码构建使用 MSYS2 UCRT64。需要安装 MinHook、SDL2、binutils、Boost、
+CMake、curl、GCC、miniupnpc、Ninja、nlohmann-json、OpenSSL、Opus、pkgconf 和 Vulkan Loader。
+Windows embedded 构建使用 Rust GNU 主机工具链
+（`rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal`），还需要 MSYS2 的 `perl` 和 `make` 包
+（`pacman -S --needed perl make`），用于从源码编译静态 OpenSSL；此入口不需要 Strawberry Perl：
+首次静态 OpenSSL 编译可能耗时较长，后续构建会复用缓存。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-embedded.ps1 -OutputDirectory release\SolunaRemote-embedded
@@ -93,14 +125,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-embedded.ps1 -
 
 该目录只有一个项目 EXE；`soluna-host.dll`、`soluna-stream.dll`、其他运行时 DLL、
 Sunshine 资源和许可证均需随目录保留。两个引擎在同一 EXE 的内部子进程中按需加载，
-不包含 Sunshine Web UI。此入口不改变现有 NSIS、MSIX 或 macOS 构建流程。
+不包含 Sunshine Web UI。GitHub Actions 将此目录压缩为 embedded ZIP；Windows EXE 安装包
+使用同一内嵌构建路径，打包前拒绝任何独立引擎 EXE。
+内嵌引擎的配置、状态和日志保存在 `%APPDATA%\SolunaRemote\host`，无需写入安装目录。
+Windows 内嵌构建自动应用 `scripts\patches` 下的配置路径、会话状态和正常停机补丁到 Sunshine 子模块；
+若补丁与本地源码冲突，构建会停止，不会覆盖本地修改。
+MSIX 暂时仍使用旧的源码主机子进程构建路径，本次 EXE 安装包改动不代表 MSIX 已迁移。
 主机应用列表保存在用户数据目录，不需要在发行目录中附带默认 `apps.json`；
 保留的桌面封面和默认封面用于兼容现有应用 ID 和客户端封面请求。
 
-Rust Release 配置启用体积优化。`prepare:host` 固定 Sunshine 版本与官方 SHA256，
-打包前检查引擎；不运行上游安装程序。
-Sunshine 官方二进制包含静态 Qt 托盘支持，本程序关闭该托盘；因此「客户端无 Qt」
-不代表官方服务端二进制内部也完全没有 Qt。用户只使用 SolunaRemote 界面。
+Rust Release 配置启用体积优化。`prepare:host` 从仓库递归初始化的 Sunshine 源码子模块构建
+Windows 主机，记录所用源码提交，并验证生成的程序及运行时依赖；不会下载或运行官方安装程序。
+本程序关闭 Sunshine 托盘和独立 Web UI，用户只使用 SolunaRemote 界面。
 构建未做代码签名，Windows 可能提示未知发布者。
 
 ### Microsoft Store / MSIX
@@ -108,14 +144,13 @@ Sunshine 官方二进制包含静态 Qt 托盘支持，本程序关闭该托盘�
 `npm run dist:msix` 使用 Windows SDK 的 MakeAppx 构建 x64 MSIX，不使用 NSIS。
 当前 MSIX 首版最低支持 Windows 11（10.0.22000），使用系统提供的 Evergreen WebView2 Runtime；
 运行时仍需保留 WebView2，组织精简镜像应单独验证。现有 NSIS / 直接运行版的系统要求不变。
-需先完成 `npm run build:native` 和 `npm run prepare:host`，并安装 Windows 11 SDK。
+需先完成 `npm run build:native` 和 `npm run prepare:host`，初始化 Sunshine 子模块，
+并安装 Windows 11 SDK 及上述 MSYS2 依赖。
 脚本会准备资源、以独立的 `microsoft-store` Cargo feature 和 target 目录编译，再验证并打包清单。
 不复用普通版已编译的 EXE，避免把提权流程误打进商店包。
 打包前还会检查所有 EXE/DLL 的 x64 架构和 PE 证书目录范围。
-当前上游 Sunshine `v2026.914.233613` lite 包的 EXE 含有指向文件之外的无效证书目录，
-会令 MSIX 签名返回 `0x800700C1`，即使 MakeAppx 和 WACK 静态检查通过也会发生。
-脚本仅对 SHA256 精确匹配的已知文件，在 MSIX 暂存副本中清空该无效目录的 8 字节；
-不改动代码段、不移除有效签名，也不修改 `host\bin` 原始文件。其他文件的无效目录会直接阻止打包。
+打包前会检查所有 EXE/DLL 的 x64 架构和 PE 证书目录范围；发现无效目录时直接阻止打包，
+不修改任何二进制文件。
 MSIX 还包含仅有 `.keep` 的 `resources\host\config` 目录：
 Sunshine 启动时无条件检查程序旁的该目录，缺失时会尝试在只读的 WindowsApps 中创建并失败。
 实际配置、证书与日志仍通过绝对路径写入用户数据目录，不从开发机复制任何 Sunshine 用户配置。
@@ -265,7 +300,7 @@ scp -i $key -o IdentitiesOnly=yes $artifact 'User@VM_IP:C:/SolunaRemote/'
 
 ## 两台电脑的首次连接
 
-1. **被控电脑**：启动同一个 SolunaRemote，在「远程协助」页面查看本机 9 位设备 ID 和临时密码，或设置固定密码（非空即可，无需复杂度组合；最多 128 个字符），再开启协助。临时密码保存在内存中，应用重启时刷新，**不会在每次远控结束时自动刷新**。Windows 上新设的固定密码使用当前用户的系统数据保护加密保存，可重启后查看；旧版只保存派生密钥的密码不能找回，须重新设置才能查看。其他系统的固定密码仅在本次运行中可查看。Windows 开启共享前会检查当前应用路径对应的防火墙规则；缺少授权时先显示说明，点击“授权并开启共享”后才请求 Windows 管理员权限。批准后仅添加或启用本应用和内置 Sunshine 所需的本地子网入站规则，包含串流端口、TCP 47991 密码认证和 UDP 5353 设备发现，不开放 Web 管理端口、不关闭防火墙。规则复查通过才启动共享，已生效的规则不重复请求授权；取消、授权失败或规则未生效会明确报错，组织策略和其他阻止规则仍可能影响连接。
+1. **被控电脑**：启动同一个 SolunaRemote，在「远程协助」页面查看本机 9 位设备 ID 和临时密码，或设置固定密码（非空即可，无需复杂度组合；最多 128 个字符），再开启协助。临时密码保存在内存中，应用重启时刷新，**不会在每次远控结束时自动刷新**。Windows 上新设的固定密码使用当前用户的系统数据保护加密保存，可重启后查看；旧版只保存派生密钥的密码不能找回，须重新设置才能查看。其他系统的固定密码仅在本次运行中可查看。Windows 开启共享前会检查当前应用路径对应的防火墙规则；缺少授权或当前用户无权读取规则时先显示说明，点击“授权并开启共享”后才请求 Windows 管理员权限。批准后仅添加或启用本应用和内置 Sunshine 所需的本地子网入站规则，包含串流端口、TCP 47991 密码认证和 UDP 5353 设备发现，不开放 Web 管理端口、不关闭防火墙。提权进程复查规则通过才启动共享，避免普通用户再次读取规则失败；取消、授权失败或规则未生效会明确报错，组织策略和其他阻止规则仍可能影响连接。
 2. **控制电脑**：启动 SolunaRemote，使用随包 soluna-stream；源码版先运行 `npm run build:native`。首次建议 H.264、720p、30 FPS。
 
    密码验证成功后，最近连接会记住该设备的密码，选择设备时自动填充。Windows 使用当前用户的系统数据保护加密保存；其他系统仅在当前应用运行期间记住。删除设备会删除其已保存密码。旧连接记录没有保存过的密码，需要重新连接一次；对方的临时密码刷新后也需重新输入。
@@ -273,6 +308,12 @@ scp -i $key -o IdentitiesOnly=yes $artifact 'User@VM_IP:C:/SolunaRemote/'
 3. 在「远程协助」页面填写对方的 9 位设备 ID 和访问密码，点击「连接」。设备 ID 可在本地校验并解析，不依赖组播、不扫描网段、不访问云注册中心。应用自动选择系统默认网络；mDNS 保留为辅助发现机制。连接记录会显示在同页的「最近连接」中。
 4. 双方通过标准 TLS 1.2 ECDHE-PSK + ChaCha20-Poly1305 验证密码并加密控制请求，不依赖未知自签名证书。PSK 由 scrypt（N=32768, r=8, p=1）从密码与设备码派生；密码本身不传输。Windows 固定密码使用系统数据保护加密存储。程序内部使用随机一次性标识和临时 PIN 完成 Sunshine 原生授权，用户不参与此步骤。
 5. 点击「进入桌面」，在独立的 SDL 窗口使用远程桌面。按 `Ctrl + Alt + F12` 或关闭窗口退出。只有收到并实际渲染首帧才显示串流成功。
+
+被控端停止共享时，Windows 内嵌引擎会先发送协议断开通知，控制端收到后立即关闭串流窗口，
+不必等待网络超时。若引擎无响应，应用会有界等待后强制停止，并报告通知失败。
+「断开远程连接并停止本机共享」也会关闭访问服务；再次连接前，被控端必须重新开启共享。
+若提示「无法连接对方设备的访问服务（IP:47991）」，表示访问验证前的 TCP 连接失败，
+尚未进入密码验证或 Sunshine 配对；错误中会显示实际连接的地址和端口。
 
 Windows 会话窗口使用紧凑浅色顶栏，显示远端设备名、桌面标签、实际连接状态和连接时长。
 「控制中心」可切换全屏、静音、开关性能悬浮层及断开连接；顶栏支持拖动、边缘缩放、

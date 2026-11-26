@@ -26,7 +26,16 @@ $rules = @(
     @{ Name = "SolunaRemote-Access-TCP-$suffix"; Protocol = 'TCP'; Ports = @('47991'); Program = $AppExecutable },
     @{ Name = "SolunaRemote-Access-UDP-$suffix"; Protocol = 'UDP'; Ports = @('5353'); Program = $AppExecutable }
 )
-$allRules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name "SolunaRemote-*-$suffix" -ErrorAction SilentlyContinue -ErrorVariable queryErrors)
+$ProgressPreference = 'SilentlyContinue'
+try {
+    $allRules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name "SolunaRemote-*-$suffix" -ErrorAction SilentlyContinue -ErrorVariable queryErrors)
+} catch {
+    if ($_.CategoryInfo.Category -eq 'PermissionDenied') { exit 4 }
+    throw
+}
+if ($queryErrors | Where-Object { $_.CategoryInfo.Category -eq 'PermissionDenied' }) {
+    exit 4
+}
 if ($queryErrors | Where-Object { $_.CategoryInfo.Category -ne 'ObjectNotFound' }) {
     throw ($queryErrors | Select-Object -First 1)
 }

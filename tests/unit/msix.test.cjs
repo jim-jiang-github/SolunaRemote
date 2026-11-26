@@ -33,7 +33,6 @@ test(
           script,
           "-PackageDirectory",
           root,
-          "-RepairKnownSunshineCertificate",
         ],
         { encoding: "utf8", windowsHide: true, timeout: 10000 },
       );

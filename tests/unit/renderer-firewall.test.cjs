@@ -13,7 +13,11 @@ const markup = fs.readFileSync(
   "utf8",
 );
 
-async function setup(platform = "macos", firewallManagedByPackage = false) {
+async function setup(
+  platform = "macos",
+  firewallManagedByPackage = false,
+  firewallManagedByInstaller = false,
+) {
   const nodes = new Map();
   function node(selector) {
     if (!nodes.has(selector))
@@ -44,6 +48,7 @@ async function setup(platform = "macos", firewallManagedByPackage = false) {
     engines: { nativeAvailable: true },
     host: {
       firewallManagedByPackage,
+      firewallManagedByInstaller,
       phase: "stopped",
       available: true,
       remoteActive: false,
@@ -57,6 +62,8 @@ async function setup(platform = "macos", firewallManagedByPackage = false) {
     connectFailure: null,
     check: null,
     onState: null,
+    onEngine: null,
+    start: null,
     simulateRemoteControl() {
       backend.onState({
         ...snapshot,
@@ -74,6 +81,7 @@ async function setup(platform = "macos", firewallManagedByPackage = false) {
         throw new Error(backend.connectFailure);
       if (backend.failure) throw new Error(backend.failure);
       if (method === "hostStart") {
+        if (backend.start) await backend.start();
         snapshot.host.phase = "running";
         backend.onState(snapshot);
       }
@@ -91,12 +99,15 @@ async function setup(platform = "macos", firewallManagedByPackage = false) {
         onState: (callback) => {
           backend.onState = callback;
         },
-        onEngine() {},
+        onEngine: (callback) => {
+          backend.onEngine = callback;
+        },
       },
       addEventListener() {},
       setTimeout: () => 1,
       clearTimeout() {},
       setInterval() {},
+      clearInterval() {},
     },
     document: {
       documentElement: { dataset: {} },
@@ -162,13 +173,40 @@ test("active remote control displays an alert and can be disconnected", async ()
   backend.simulateRemoteControl();
 
   assert.equal(node("#remote-control-alert").hidden, false);
+  assert.equal(node("#content").hidden, true);
+  assert.equal(
+    node("#remote-control-alert-title").textContent,
+    "有人正在远程控制本机",
+  );
   assert.equal(node("#toast").textContent, "有人正在远程控制本机。");
 
   await click({ action: "disconnect-remote" });
   assert.ok(calls.includes("hostStop"));
   assert.equal((await backend.call("state")).host.phase, "stopped");
   assert.equal(node("#remote-control-alert").hidden, true);
+  assert.equal(node("#content").hidden, false);
   assert.equal(node("#toast").textContent, "已断开远程连接并停止本机共享。");
+});
+
+test("unknown remote status does not claim that someone is connected", async () => {
+  const { backend, node, snapshot } = await setup();
+  backend.onState({
+    ...snapshot,
+    host: {
+      ...snapshot.host,
+      phase: "running",
+      remoteActive: null,
+      remoteStatusError: "status unavailable",
+    },
+  });
+  assert.equal(node("#remote-control-alert").hidden, false);
+  assert.equal(node("#content").hidden, false);
+  assert.equal(
+    node("#remote-control-alert-title").textContent,
+    "无法确认远程连接状态",
+  );
+  assert.match(node("#remote-control-alert-detail").textContent, /无法确认/);
+  assert.notEqual(node("#toast").textContent, "有人正在远程控制本机。");
 });
 
 test("macOS checks accessibility and firewall before starting sharing", async () => {
@@ -233,6 +271,8 @@ test("Windows sharing explains scoped rules before requesting administrator auth
   assert.equal(node("#firewall-dialog").open, true);
   assert.equal(node("#firewall-settings").hidden, true);
   assert.equal(node("#firewall-locate").hidden, true);
+  assert.equal(node("#firewall-uac-guide").hidden, false);
+  assert.match(node("#firewall-title").textContent, /局域网协助/);
   assert.match(node("#firewall-description").textContent, /不会关闭防火墙/);
   await click({ action: "firewall-recheck" });
   assert.deepEqual(calls, [
@@ -286,6 +326,24 @@ test("MSIX sharing uses package-managed rules without requesting administrator a
   await click({ action: "host-toggle" });
   assert.deepEqual(calls, ["hostStart"]);
   assert.equal(node("#firewall-dialog").open, false);
+});
+
+test("installed Windows app starts without firewall queries and shows actual startup progress", async () => {
+  const { click, calls, node, backend } = await setup("windows", false, true);
+  let finish;
+  backend.start = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  const pending = click({ action: "host-toggle" });
+  assert.deepEqual(calls, ["hostStart"]);
+  assert.equal(node("#firewall-dialog").open, false);
+  backend.onEngine({ hostStartup: "正在等待共享引擎就绪", elapsedMs: 1000 });
+  assert.match(node("#content").innerHTML, /正在等待共享引擎就绪/);
+  assert.match(node("#content").innerHTML, /已等待/);
+  finish();
+  await pending;
+  assert.doesNotMatch(node("#content").innerHTML, /正在等待共享引擎就绪/);
 });
 
 test("macOS starts sharing after accessibility and firewall checks pass", async () => {

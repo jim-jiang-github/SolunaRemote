@@ -87,6 +87,10 @@ impl HostRuntime {
     }
 
     pub fn start(&mut self) -> Result<(), String> {
+        self.start_with_progress(&|_| {})
+    }
+
+    pub fn start_with_progress(&mut self, progress: &impl Fn(&str)) -> Result<(), String> {
         if !matches!(self.phase.as_str(), "stopped" | "error") {
             return Err("本机共享已启动或正在处理，请勿重复启动。".into());
         }
@@ -101,7 +105,7 @@ impl HostRuntime {
         self.error = None;
         self.certificate = None;
         self.authorization = None;
-        let result = self.start_inner();
+        let result = self.start_inner(progress);
         if let Err(error) = &result {
             self.error = Some(error.clone());
             self.phase = "error".into();
@@ -110,7 +114,18 @@ impl HostRuntime {
         result
     }
 
-    fn start_inner(&mut self) -> Result<(), String> {
+    fn host_command(&self) -> std::process::Command {
+        let mut command = background_command(&self.executable);
+        #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+        if self.embedded_assets_dir.is_some() {
+            command.arg("--sunshine-host");
+            command.env("SOLUNA_HOST_DATA_DIR", &self.directory);
+        }
+        command
+    }
+
+    fn start_inner(&mut self, progress: &impl Fn(&str)) -> Result<(), String> {
+        progress("正在准备共享配置");
         ensure_ports_free()?;
         fs::create_dir_all(self.directory.join("credentials"))
             .map_err(|error| format!("无法创建 Sunshine 配置目录：{error}"))?;
@@ -156,11 +171,7 @@ impl HostRuntime {
         let stderr = stdout
             .try_clone()
             .map_err(|error| format!("无法准备 Sunshine 日志：{error}"))?;
-        let mut command = background_command(&self.executable);
-        #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
-        if self.embedded_assets_dir.is_some() {
-            command.arg("--sunshine-host");
-        }
+        let mut command = self.host_command();
         let working_directory = self
             .executable
             .parent()
@@ -182,6 +193,7 @@ impl HostRuntime {
                 .map_err(|error| format!("无法启动内置 Sunshine：{error}"))?,
         );
 
+        progress("正在等待共享引擎就绪");
         let certificate_path = self.directory.join("credentials").join("cacert.pem");
         let deadline = Instant::now() + STARTUP_TIMEOUT;
         let mut last_error = "管理端口尚未就绪。".to_string();
@@ -192,10 +204,12 @@ impl HostRuntime {
                     .map(|status| status.is_some())
                     .unwrap_or(true)
             }) {
-                return Err(
-                    "内置 Sunshine 在初始化完成前意外退出；请检查 sunshine-process.log。".into(),
-                );
+                return Err(format!(
+                    "内置 Sunshine 在初始化完成前意外退出；日志位置：{}",
+                    log_path.display()
+                ));
             }
+
             if certificate_path.is_file() {
                 match fs::read(&certificate_path)
                     .map_err(|error| format!("无法读取 Sunshine 管理证书：{error}"))
@@ -210,11 +224,15 @@ impl HostRuntime {
                 }
             }
             if Instant::now() >= deadline {
-                return Err(format!("内置 Sunshine 启动超时：{last_error}"));
+                return Err(format!(
+                    "内置 Sunshine 启动超时：{last_error}；日志位置：{}",
+                    log_path.display()
+                ));
             }
             thread::sleep(Duration::from_millis(300));
         }
 
+        progress("正在初始化本机管理凭据");
         self.initialize_management_credentials()?;
         self.phase = "running".into();
         Ok(())
@@ -383,6 +401,11 @@ impl HostRuntime {
         if self.phase != "running" {
             return Ok(false);
         }
+        #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+        if self.embedded_assets_dir.is_some() {
+            let response = self.api("/api/soluna/sessions", None)?;
+            return embedded_session_active(&response);
+        }
         let (status, response) = self.request(MANAGEMENT_PORT, "GET", "/serverinfo", None, true)?;
         if status != 200 {
             return Err(format!("无法读取 Sunshine 远程连接状态：HTTP {status}"));
@@ -391,8 +414,18 @@ impl HostRuntime {
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
+        #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+        let notify = self.phase == "running" && self.embedded_assets_dir.is_some();
         self.phase = "stopping".into();
+        #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+        let graceful = if notify {
+            self.stop_gracefully()
+        } else {
+            Ok(())
+        };
         let result = self.stop_child();
+        #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+        let result = result.and(graceful);
         self.authorization = None;
         self.certificate = None;
         self.phase = if result.is_ok() {
@@ -408,8 +441,57 @@ impl HostRuntime {
         result
     }
 
+    #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+    fn stop_gracefully(&mut self) -> Result<(), String> {
+        let Some(child) = self.child.as_mut() else {
+            return Ok(());
+        };
+        if child
+            .try_wait()
+            .map_err(|error| format!("无法检查内置主机状态：{error}"))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let result = (|| {
+            self.api_with_timeout(
+                "/api/soluna/shutdown",
+                Some(&json!({})),
+                Duration::from_secs(1),
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < deadline {
+                if self
+                    .child
+                    .as_mut()
+                    .expect("shutdown retains the child until it is reaped")
+                    .try_wait()
+                    .map_err(|error| format!("无法检查内置主机退出状态：{error}"))?
+                    .is_some()
+                {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err("内置主机未在限定时间内退出。".to_string())
+        })();
+        result.map_err(|error| {
+            let error = format!("正在强制停止共享，控制端可能需要等待超时：{error}");
+            eprintln!("{error}");
+            match open_append(&self.directory.join("sunshine-process.log")) {
+                Ok(mut log) => {
+                    if let Err(write_error) = writeln!(log, "{error}") {
+                        eprintln!("无法记录共享停止错误：{write_error}");
+                    }
+                }
+                Err(log_error) => eprintln!("{log_error}"),
+            }
+            error
+        })
+    }
+
     fn stop_child(&mut self) -> Result<(), String> {
-        let Some(mut child) = self.child.take() else {
+        let Some(child) = self.child.as_mut() else {
             return Ok(());
         };
         if child
@@ -424,15 +506,26 @@ impl HostRuntime {
         child
             .wait()
             .map_err(|error| format!("无法等待 Sunshine 退出：{error}"))?;
+        self.child = None;
         Ok(())
     }
 
     fn api(&self, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        self.api_with_timeout(path, body, Duration::from_secs(8))
+    }
+
+    fn api_with_timeout(
+        &self,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         if self.authorization.is_none() {
             return Err("Sunshine 管理凭据尚未初始化。".into());
         }
         let method = Self::management_method(body);
-        let (status, response) = self.request(MANAGEMENT_PORT, method, path, body, true)?;
+        let (status, response) =
+            self.request_with_timeout(MANAGEMENT_PORT, method, path, body, true, timeout)?;
         if status != 200 {
             let detail = String::from_utf8_lossy(&response)
                 .chars()
@@ -471,6 +564,25 @@ impl HostRuntime {
         body: Option<&Value>,
         authenticated: bool,
     ) -> Result<(u16, Vec<u8>), String> {
+        self.request_with_timeout(
+            port,
+            method,
+            path,
+            body,
+            authenticated,
+            Duration::from_secs(8),
+        )
+    }
+
+    fn request_with_timeout(
+        &self,
+        port: u16,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        authenticated: bool,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), String> {
         if port != MANAGEMENT_PORT
             || !path.starts_with('/')
             || path.contains(['\r', '\n', '#'])
@@ -483,10 +595,10 @@ impl HostRuntime {
             .map_err(|error| format!("无法解析 Sunshine 管理地址：{error}"))?
             .next()
             .ok_or_else(|| "Sunshine 管理地址无效。".to_string())?;
-        let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(3))
+        let tcp = TcpStream::connect_timeout(&address, timeout.min(Duration::from_secs(3)))
             .map_err(|error| format!("Sunshine 管理连接失败：{error}"))?;
-        tcp.set_read_timeout(Some(Duration::from_secs(8)))
-            .and_then(|_| tcp.set_write_timeout(Some(Duration::from_secs(8))))
+        tcp.set_read_timeout(Some(timeout))
+            .and_then(|_| tcp.set_write_timeout(Some(timeout)))
             .map_err(|error| format!("无法设置 Sunshine 管理超时：{error}"))?;
         let certificate = self
             .certificate
@@ -570,6 +682,14 @@ impl HostRuntime {
     }
 }
 
+#[cfg(any(all(target_os = "windows", feature = "embedded-sunshine"), test))]
+fn embedded_session_active(response: &Value) -> Result<bool, String> {
+    response["sessions"]
+        .as_u64()
+        .map(|sessions| sessions > 0)
+        .ok_or_else(|| "Sunshine 返回无效远程连接状态。".to_string())
+}
+
 fn serverinfo_has_active_session(response: &[u8]) -> Result<bool, String> {
     let xml =
         std::str::from_utf8(response).map_err(|_| "Sunshine 返回无效远程连接状态。".to_string())?;
@@ -627,6 +747,15 @@ mod tests {
     }
 
     #[test]
+    fn embedded_session_status_requires_a_valid_session_count() {
+        assert_eq!(embedded_session_active(&json!({"sessions": 0})), Ok(false));
+        assert_eq!(embedded_session_active(&json!({"sessions": 2})), Ok(true));
+        assert!(embedded_session_active(&json!({})).is_err());
+        assert!(embedded_session_active(&json!({"sessions": -1})).is_err());
+        assert!(embedded_session_active(&json!({"sessions": "0"})).is_err());
+    }
+
+    #[test]
     fn serverinfo_reports_active_remote_desktop_sessions() {
         assert_eq!(
             serverinfo_has_active_session(b"<root><currentgame>1</currentgame></root>"),
@@ -681,6 +810,29 @@ mod tests {
 
     #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
     #[test]
+    fn embedded_host_uses_writable_user_data_directory() {
+        let directory = PathBuf::from(r"C:\Users\example\SolunaRemote\host");
+        let host = HostRuntime::new_embedded(
+            directory.clone(),
+            PathBuf::from(r"C:\Program Files\SolunaRemote\solunaremote.exe"),
+            PathBuf::from(r"C:\Program Files\SolunaRemote\resources\host"),
+        );
+        let command = host.host_command();
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [std::ffi::OsStr::new("--sunshine-host")]
+        );
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(key, _)| *key == "SOLUNA_HOST_DATA_DIR")
+                .and_then(|(_, value)| value),
+            Some(directory.as_os_str())
+        );
+    }
+
+    #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+    #[test]
     fn embedded_host_requires_assets() {
         let host = HostRuntime::new_embedded(
             std::env::temp_dir(),
@@ -723,8 +875,213 @@ mod tests {
         let mut host = HostRuntime::new_embedded(directory, executable, assets);
         host.start().expect("embedded host should start");
         assert_eq!(host.phase(), "running");
+        let (status, _) = host
+            .request(
+                MANAGEMENT_PORT,
+                "POST",
+                "/api/soluna/shutdown",
+                Some(&json!({})),
+                false,
+            )
+            .unwrap();
+        assert_eq!(status, 401, "shutdown requires management authentication");
+        let remote_active = host.remote_active();
         host.stop().expect("embedded host should stop");
+        assert_eq!(remote_active, Ok(false));
         assert_eq!(host.phase(), "stopped");
+        host.start().expect("host should restart after shutdown");
+        host.authorization = Some("Basic invalid".into());
+        assert!(host.stop().unwrap_err().contains("HTTP 401"));
+        assert!(
+            host.child.is_none(),
+            "failed notification must still stop sharing"
+        );
+        ensure_ports_free().unwrap();
+    }
+
+    #[cfg(all(target_os = "windows", feature = "embedded-sunshine"))]
+    #[test]
+    #[ignore = "opens real desktop streams and binds host and access ports"]
+    fn embedded_host_reconnects_and_notifies_clients_before_shutdown() {
+        use crate::{access, host_control::HostControl, network::Target, validation::Settings};
+        use std::{
+            io::{BufRead, BufReader},
+            sync::{mpsc, Arc, Mutex},
+        };
+
+        struct HostGuard(Arc<Mutex<HostRuntime>>);
+        impl Drop for HostGuard {
+            fn drop(&mut self) {
+                let mut host = self.0.lock().unwrap_or_else(|error| error.into_inner());
+                if let Err(error) = host.stop() {
+                    eprintln!("Integration host cleanup: {error}");
+                }
+            }
+        }
+        struct ClientGuard(Child);
+        impl Drop for ClientGuard {
+            fn drop(&mut self) {
+                if self.0.try_wait().ok().flatten().is_none() {
+                    let _ = self.0.kill();
+                }
+                let _ = self.0.wait();
+            }
+        }
+        let executable = PathBuf::from(std::env::var_os("SOLUNA_TEST_EXECUTABLE").unwrap());
+        let assets = PathBuf::from(std::env::var_os("SOLUNA_TEST_ASSETS").unwrap());
+        let directory = PathBuf::from(std::env::var_os("SOLUNA_TEST_HOST_DIR").unwrap());
+        let host = HostGuard(Arc::new(Mutex::new(HostRuntime::new_embedded(
+            directory.clone(),
+            executable.clone(),
+            assets,
+        ))));
+        let capabilities = crate::process::native_command(&executable)
+            .arg("--capabilities")
+            .output()
+            .unwrap();
+        assert!(capabilities.status.success());
+        let capabilities: Value = serde_json::from_slice(&capabilities.stdout).unwrap();
+        let mut control = HostControl::new(directory.join("test-client"));
+        let target = Target {
+            ip: Ipv4Addr::LOCALHOST,
+            address: Ipv4Addr::LOCALHOST.to_string(),
+            port: 47989,
+            https_port: None,
+        };
+        let settings = Settings {
+            resolution: "1280x720".into(),
+            fps: 30,
+            bitrate: 3000,
+            display_mode: "windowed".into(),
+            codec: "H.264".into(),
+            ..Settings::default()
+        };
+        let code = access::encode_address(Ipv4Addr::LOCALHOST).unwrap();
+        let password = "isolated-integration-password";
+        let key = access::password_key(password, &code).unwrap();
+        for restart in 0..2 {
+            host.0.lock().unwrap().start().unwrap();
+            host.0.lock().unwrap().unpair_all().unwrap();
+            let pair_host = Arc::clone(&host.0);
+            let handler: access::PairHandler = Arc::new(move |request, address| {
+                pair_host
+                    .lock()
+                    .unwrap()
+                    .approve_access_pair(&request.nonce, &request.pin, address)
+            });
+            let mut server = access::AccessServer::start(&code, &key, handler).unwrap();
+            for connection in 0..2 {
+                access::authorize(target.ip, &code, password, None).unwrap();
+                let nonce = uuid::Uuid::new_v4().simple().to_string();
+                thread::scope(|scope| {
+                    let pairing =
+                        scope.spawn(|| control.pair(&target, &executable, "1234", Some(&nonce)));
+                    access::authorize(target.ip, &code, password, Some(("1234", &nonce))).unwrap();
+                    pairing.join().unwrap().unwrap();
+                });
+                let launched = Instant::now();
+                let config = control
+                    .launch(
+                        &target,
+                        &executable,
+                        "Desktop",
+                        &settings,
+                        capabilities["launchParams"].as_str().unwrap(),
+                    )
+                    .unwrap();
+                let mut client = ClientGuard(
+                    crate::process::native_command(&executable)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::from(
+                            File::create(directory.join("test-client-stderr.log")).unwrap(),
+                        ))
+                        .spawn()
+                        .unwrap(),
+                );
+                writeln!(client.0.stdin.as_mut().unwrap(), "{config}").unwrap();
+                let stdout = client.0.stdout.take().unwrap();
+                let (events, received) = mpsc::channel();
+                let reader = thread::spawn(move || {
+                    for line in BufReader::new(stdout).lines() {
+                        let line = line.unwrap();
+                        if let Ok(event) = serde_json::from_str::<Value>(&line) {
+                            if events.send((Instant::now(), event)).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                });
+                let deadline = Instant::now() + Duration::from_secs(30);
+                loop {
+                    let (_, event) = received
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .expect("client must render a frame before the deadline");
+                    if event["event"] == "stage" {
+                        eprintln!(
+                            "restart {restart}, connection {connection}: {} at {:?}",
+                            event["name"],
+                            launched.elapsed()
+                        );
+                    }
+                    assert_ne!(event["event"], "error", "{event}");
+                    assert_ne!(event["event"], "terminated", "{event}");
+                    if event["event"] == "first-frame" {
+                        break;
+                    }
+                }
+                let stopped = Instant::now();
+                if connection == 0 {
+                    writeln!(client.0.stdin.as_mut().unwrap(), "stop").unwrap();
+                } else {
+                    server.request_stop();
+                    thread::scope(|scope| {
+                        let stopping = scope.spawn(|| host.0.lock().unwrap().stop());
+                        let deadline = stopped + Duration::from_secs(2);
+                        loop {
+                            let (notified, event) = received
+                                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                                .expect("host shutdown must notify the connected client");
+                            if event["event"] == "terminated" {
+                                assert_eq!(event["code"], 0, "{event}");
+                                assert!(notified.duration_since(stopped) < Duration::from_secs(2));
+                                eprintln!(
+                                    "Client received graceful termination in {:?}",
+                                    notified.duration_since(stopped)
+                                );
+                                break;
+                            }
+                        }
+                        while client.0.try_wait().unwrap().is_none() {
+                            assert!(Instant::now() < deadline, "client did not exit promptly");
+                            thread::sleep(Duration::from_millis(20));
+                        }
+                        eprintln!("Control client exited in {:?}", stopped.elapsed());
+                        stopping.join().unwrap().unwrap();
+                    });
+                }
+                let deadline = stopped + Duration::from_secs(5);
+                while client.0.try_wait().unwrap().is_none() {
+                    assert!(Instant::now() < deadline, "client did not exit promptly");
+                    thread::sleep(Duration::from_millis(20));
+                }
+                reader.join().unwrap();
+                eprintln!(
+                    "restart {restart}, connection {connection}: first frame received, client stopped in {:?}",
+                    stopped.elapsed()
+                );
+                // Session teardown is asynchronous after the client exits.
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while host.0.lock().unwrap().remote_active().unwrap() {
+                    assert!(
+                        Instant::now() < deadline,
+                        "host retained a disconnected session"
+                    );
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+            server.stop().unwrap();
+        }
     }
 }
 

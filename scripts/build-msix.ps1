@@ -92,7 +92,7 @@ try { $manifest.Save($writer) } finally { $writer.Dispose() }
 
 $label = if ($Preview) { 'preview' } else { 'store' }
 $msix = Join-Path $output "SolunaRemote-$Version-x64-$label.msix"
-& (Join-Path $PSScriptRoot 'validate-msix-pe.ps1') -PackageDirectory $layout -RepairKnownSunshineCertificate
+& (Join-Path $PSScriptRoot 'validate-msix-pe.ps1') -PackageDirectory $layout
 & $makeAppxPath pack /d $layout /p $msix /o /l
 if ($LASTEXITCODE -ne 0) { throw 'MSIX packing or manifest validation failed.' }
 Write-Output "Unsigned MSIX: $msix"

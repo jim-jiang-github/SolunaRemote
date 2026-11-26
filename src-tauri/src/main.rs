@@ -221,6 +221,7 @@ fn backend_snapshot(backend: &Backend) -> Result<Value, String> {
         },
         "host": {
             "firewallManagedByPackage": cfg!(feature = "microsoft-store"),
+            "firewallManagedByInstaller": installer_firewall_ready(&backend.resources)?,
             "available": host.available(),
             "phase": host.phase(),
             "error": host.error(),
@@ -461,7 +462,10 @@ async fn backend_call(
             return Err("商店版本的防火墙规则由 MSIX 包管理；仅在专用或域网络中提供共享，不请求管理员授权。".into());
             #[cfg(not(feature = "microsoft-store"))]
             {
-                json!(check_host_firewall(&state.resources,)?)
+                json!(
+                    installer_firewall_ready(&state.resources)?
+                        || check_host_firewall(&state.resources)?
+                )
             }
         }
         "openFirewallSettings" => {
@@ -547,7 +551,14 @@ async fn backend_call(
                     .ok_or_else(|| "请先设置本机访问密码。".to_string())?;
                 (access.code.clone(), key)
             };
-            #[cfg(not(feature = "microsoft-store"))]
+            #[cfg(all(target_os = "windows", not(feature = "microsoft-store")))]
+            if !installer_firewall_ready(&state.resources)? {
+                ensure_windows_host_firewall(
+                    || check_host_firewall(&state.resources),
+                    || authorize_host_firewall(&state.resources),
+                )?;
+            }
+            #[cfg(all(not(target_os = "windows"), not(feature = "microsoft-store")))]
             ensure_host_firewall(
                 || check_host_firewall(&state.resources),
                 || authorize_host_firewall(&state.resources),
@@ -555,15 +566,26 @@ async fn backend_call(
             #[cfg(target_os = "macos")]
             ensure_macos_screen_capture_access()?;
             {
+                let started = std::time::Instant::now();
+                let progress = |stage: &str| {
+                    let elapsed = started.elapsed().as_millis();
+                    eprintln!("Host startup: {stage} ({elapsed}ms)");
+                    let _ = app.emit(
+                        "lan:engine",
+                        json!({"hostStartup": stage, "elapsedMs": elapsed}),
+                    );
+                };
                 let mut host = state
                     .host
                     .lock()
                     .map_err(|_| "Sunshine 主机状态不可用。".to_string())?;
-                host.start()?;
+                host.start_with_progress(&progress)?;
+                progress("正在清理旧连接授权");
                 if let Err(error) = host.unpair_all() {
                     let _ = host.stop();
                     return Err(error);
                 }
+                progress("正在开启局域网访问服务");
             }
             let pair_active = Arc::new(AtomicBool::new(false));
             let pair_host = Arc::clone(&state.host);
@@ -622,25 +644,13 @@ async fn backend_call(
                 .try_lock()
                 .map_err(|_| "本机共享正在处理，请稍后重试。".to_string())?;
             let mut stop_error = None;
-            if let Some(discovery) = state
-                .discovery
-                .lock()
-                .map_err(|_| "设备发现状态不可用。".to_string())?
-                .take()
-            {
-                if let Err(error) = discovery.shutdown() {
-                    stop_error = Some(format!("无法停止设备发现：{error}"));
-                }
-            }
-            if let Some(mut server) = state
+            let mut server = state
                 .access_server
                 .lock()
                 .map_err(|_| "访问服务状态不可用。".to_string())?
-                .take()
-            {
-                if let Err(error) = server.stop() {
-                    stop_error.get_or_insert(error);
-                }
+                .take();
+            if let Some(server) = &server {
+                server.request_stop();
             }
             if let Err(error) = state
                 .host
@@ -648,7 +658,22 @@ async fn backend_call(
                 .map_err(|_| "Sunshine 主机状态不可用。".to_string())?
                 .stop()
             {
-                stop_error.get_or_insert(error);
+                stop_error = Some(error);
+            }
+            if let Some(discovery) = state
+                .discovery
+                .lock()
+                .map_err(|_| "设备发现状态不可用。".to_string())?
+                .take()
+            {
+                if let Err(error) = discovery.shutdown() {
+                    stop_error.get_or_insert_with(|| format!("无法停止设备发现：{error}"));
+                }
+            }
+            if let Some(server) = &mut server {
+                if let Err(error) = server.stop() {
+                    stop_error.get_or_insert(error);
+                }
             }
             if let Some(error) = stop_error {
                 return Err(error);
@@ -1152,7 +1177,10 @@ fn unix_time_seconds() -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
-#[cfg(any(not(feature = "microsoft-store"), test))]
+#[cfg(any(
+    all(not(target_os = "windows"), not(feature = "microsoft-store")),
+    test
+))]
 fn ensure_host_firewall(
     check: impl Fn() -> Result<bool, String>,
     authorize: impl FnOnce() -> Result<(), String>,
@@ -1164,6 +1192,53 @@ fn ensure_host_firewall(
         }
     }
     Ok(())
+}
+
+#[cfg(any(all(target_os = "windows", not(feature = "microsoft-store")), test))]
+fn ensure_windows_host_firewall(
+    check: impl FnOnce() -> Result<bool, String>,
+    authorize_and_verify: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if check()? {
+        Ok(())
+    } else {
+        authorize_and_verify()
+    }
+}
+
+fn installer_firewall_ready(resources: &Path) -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let app = std::env::current_exe().map_err(|error| format!("无法定位应用程序：{error}"))?;
+        return read_installer_firewall_marker(resources, &app);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = resources;
+        Ok(false)
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn read_installer_firewall_marker(resources: &Path, app: &Path) -> Result<bool, String> {
+    let marker = resources.join("host-tools").join("firewall-installed.json");
+    let bytes = match std::fs::read(marker) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("无法读取安装授权记录：{error}")),
+    };
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("安装授权记录损坏，请重新安装：{error}"))?;
+    let installed_app = value["app"].as_str().ok_or("安装授权记录缺少应用路径。")?;
+    let installed_host = value["host"].as_str().ok_or("安装授权记录缺少引擎路径。")?;
+    let canonical = |path: &Path| {
+        path.canonicalize()
+            .map_err(|error| format!("安装文件不可用，请重新安装：{error}"))
+    };
+    Ok(canonical(Path::new(installed_app))? == canonical(app)?
+        && canonical(Path::new(installed_host))?
+            == canonical(&windows_host_executable(resources, app))?)
 }
 
 #[cfg(target_os = "macos")]
@@ -1200,6 +1275,8 @@ fn check_host_firewall(resources: &Path) -> Result<bool, String> {
         .args([
             "-NoProfile",
             "-NonInteractive",
+            "-OutputFormat",
+            "Text",
             "-ExecutionPolicy",
             "Bypass",
             "-EncodedCommand",
@@ -1209,7 +1286,7 @@ fn check_host_firewall(resources: &Path) -> Result<bool, String> {
         .map_err(|error| format!("无法检查防火墙授权：{error}"))?;
     match output.status.code() {
         Some(0) => Ok(true),
-        Some(3) => Ok(false),
+        Some(3 | 4) => Ok(false),
         _ => Err(format!(
             "无法检查系统防火墙规则：{}",
             String::from_utf8_lossy(&output.stderr).trim()
@@ -1302,20 +1379,29 @@ fn authorize_host_firewall(resources: &Path) -> Result<(), String> {
         return Err("发行包缺少内置 Sunshine。".into());
     }
     let outer = format!(
-        "$ErrorActionPreference='Stop'; $process=Start-Process -FilePath '{}' -Verb RunAs -Wait -PassThru -ArgumentList @('--authorize-firewall'); exit $process.ExitCode",
+        "$ErrorActionPreference='Stop'; try {{ $process=Start-Process -FilePath '{}' -Verb RunAs -Wait -PassThru -ArgumentList @('--authorize-firewall'); exit $process.ExitCode }} catch {{ if ($_.Exception.NativeErrorCode -eq 1223 -or $_.Exception.InnerException.NativeErrorCode -eq 1223) {{ exit 1223 }}; [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
         app_executable.to_string_lossy().replace('\'', "''"),
     );
     let output = process::background_command(system_powershell()?)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &outer])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-OutputFormat",
+            "Text",
+            "-Command",
+            &outer,
+        ])
         .output()
         .map_err(|error| format!("无法启动防火墙授权：{error}"))?;
     if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr);
-        let detail = detail.trim();
-        return Err(if detail.is_empty() {
-            "防火墙授权未完成，未开启远程协助。请在 Windows 管理员权限提示中选择“是”；若仍失败，请检查组织策略或现有规则冲突。".into()
+        eprintln!(
+            "Firewall authorization failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return Err(if output.status.code() == Some(1223) {
+            "已取消管理员授权，未开启共享。需要共享时，可再次点击“授权并开启共享”。".into()
         } else {
-            format!("防火墙授权失败：{detail}")
+            "管理员授权或防火墙规则验证未完成，未开启共享。请重试；若仍失败，请联系 IT 检查组织策略或规则冲突。".into()
         });
     }
     Ok(())
@@ -1336,8 +1422,9 @@ fn elevated_firewall(args: &[String]) -> Result<(), String> {
         .join("resources");
     let host = windows_host_executable(&resources, &app);
     let script = include_str!("../../app/host-firewall.ps1");
+    let check_script = include_str!("../../app/host-firewall-check.ps1");
     let command = format!(
-        "& {{\n{script}\n}} -Executable '{}' -AppExecutable '{}'; exit $LASTEXITCODE",
+        "& {{\n{script}\n}} -Executable '{0}' -AppExecutable '{1}'; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; & {{\n{check_script}\n}} -Executable '{0}' -AppExecutable '{1}'; exit $LASTEXITCODE",
         host.to_string_lossy().replace('\'', "''"),
         app.to_string_lossy().replace('\'', "''"),
     );
@@ -1361,7 +1448,7 @@ fn elevated_firewall(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(target_os = "windows", not(feature = "microsoft-store")))]
+#[cfg(any(target_os = "windows", test))]
 fn windows_host_executable(resources: &Path, app: &Path) -> PathBuf {
     if cfg!(feature = "embedded-sunshine") {
         app.to_path_buf()
@@ -2007,6 +2094,63 @@ mod tests {
             || panic!("existing firewall authorization must not request elevation")
         )
         .is_ok());
+    }
+
+    #[test]
+    fn windows_firewall_authorization_verifies_rules_without_a_second_unprivileged_query() {
+        assert!(ensure_windows_host_firewall(|| Ok(false), || Ok(())).is_ok());
+        assert!(ensure_windows_host_firewall(
+            || Ok(true),
+            || panic!("existing rules must not prompt")
+        )
+        .is_ok());
+        assert!(ensure_windows_host_firewall(
+            || Ok(false),
+            || Err("cancelled or verification failed".into())
+        )
+        .is_err());
+        assert!(ensure_windows_host_firewall(
+            || Err("system query failed".into()),
+            || panic!("unexpected errors must not request elevation")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn installer_firewall_marker_is_bound_to_the_installed_paths() {
+        let root =
+            std::env::temp_dir().join(format!("soluna-installer-test-{}", uuid::Uuid::new_v4()));
+        let resources = root.join("resources");
+        let app = root.join("solunaremote.exe");
+        let host = windows_host_executable(&resources, &app);
+        let tools = resources.join("host-tools");
+        std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(&app, b"").unwrap();
+        std::fs::write(&host, b"").unwrap();
+        assert!(!read_installer_firewall_marker(&resources, &app).unwrap());
+        let marker = tools.join("firewall-installed.json");
+        let mut bytes = vec![0xef, 0xbb, 0xbf];
+        bytes.extend(serde_json::to_vec(&json!({"app": app, "host": host})).unwrap());
+        std::fs::write(&marker, &bytes).unwrap();
+        assert!(read_installer_firewall_marker(&resources, &app).unwrap());
+        let moved = root.join("moved.exe");
+        std::fs::write(&moved, b"").unwrap();
+        assert!(!read_installer_firewall_marker(&resources, &moved).unwrap());
+        if cfg!(feature = "embedded-sunshine") {
+            let standalone = resources.join("host").join("sunshine.exe");
+            std::fs::create_dir_all(standalone.parent().unwrap()).unwrap();
+            std::fs::write(&standalone, b"").unwrap();
+            std::fs::write(
+                &marker,
+                serde_json::to_vec(&json!({"app": app, "host": standalone})).unwrap(),
+            )
+            .unwrap();
+            assert!(!read_installer_firewall_marker(&resources, &app).unwrap());
+        }
+        std::fs::write(&marker, b"invalid").unwrap();
+        assert!(read_installer_firewall_marker(&resources, &app).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
-    [Parameter(Mandatory = $true)][string]$AppExecutable
+    [Parameter(Mandatory = $true)][string]$AppExecutable,
+    [switch]$Remove
 )
 $ErrorActionPreference = 'Stop'
 function Normalize-ExecutablePath([string]$Path) {
@@ -53,6 +54,10 @@ try {
     }
     foreach ($rule in $rules) {
         $existing = @($allRules | Where-Object { $_.Name -eq $rule.Name })
+        if ($Remove) {
+            if ($existing) { $existing | Remove-NetFirewallRule -ErrorAction Stop }
+            continue
+        }
         if ($existing) {
             $existing | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -RemoteAddress LocalSubnet | Out-Null
             $existing | Enable-NetFirewallRule

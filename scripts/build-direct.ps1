@@ -9,12 +9,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $openssl = Join-Path $root 'native\build\vcpkg_installed\x64-windows-release'
 $native = Join-Path $root 'native\bin'
-$hostSource = Join-Path $root 'host\bin'
+$hostSource = Join-Path $root 'host\bin-source'
 $prepared = Join-Path $root 'src-tauri\resources'
 
 if (Test-Path -LiteralPath $output) {
     throw "Output directory already exists: $output"
 }
+$env:OPENSSL_SRC_PERL = & (Join-Path $PSScriptRoot 'prepare-perl.ps1')
 foreach ($file in @(
     (Join-Path $openssl 'include\openssl\ssl.h'),
     (Join-Path $native 'soluna-stream.exe'),
@@ -54,9 +55,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Rust release build failed.' }
 New-Item -ItemType Directory -Path $output | Out-Null
 Copy-Item -LiteralPath (Join-Path $target 'release\solunaremote.exe') `
     -Destination (Join-Path $output 'SolunaRemote.exe')
-foreach ($name in @('libssl-3-x64.dll', 'libcrypto-3-x64.dll', 'vcruntime140.dll')) {
-    Copy-Item -LiteralPath (Join-Path $native $name) -Destination $output
-}
+Copy-Item -LiteralPath (Join-Path $native 'vcruntime140.dll') -Destination $output
 $resources = Join-Path $output 'resources'
 New-Item -ItemType Directory -Path $resources | Out-Null
 Copy-Item -LiteralPath $native -Destination (Join-Path $resources 'native') -Recurse

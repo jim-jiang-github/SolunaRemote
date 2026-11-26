@@ -54,8 +54,45 @@ jobs:
       MSIX_VERSION: ${{ needs.validate-tag.outputs.msix_version }}
 
     steps:
-      - name: Check out release source
+      - name: Check out release source and submodules
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Ensure Strawberry Perl for vendored OpenSSL
+        shell: pwsh
+        run: |
+          $perlDirectory = 'C:\Strawberry\perl\bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $perlDirectory 'perl.exe'))) {
+            choco install strawberryperl --yes --no-progress
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $perlDirectory 'perl.exe'))) {
+            throw 'Strawberry Perl installation failed.'
+          }
+          "$perlDirectory" >> $env:GITHUB_PATH
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            perl
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-vulkan-loader
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -69,7 +106,15 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc, x86_64-pc-windows-gnu
+
+      - name: Set up GNU host toolchain for the embedded app
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          if ($LASTEXITCODE -ne 0) {
+            throw 'GNU Rust host toolchain installation failed.'
+          }
 
       - name: Build native engine
         shell: pwsh
@@ -79,6 +124,28 @@ jobs:
         shell: pwsh
         run: ./scripts/prepare-host.ps1
 
+      - name: Build integrated Windows app
+        shell: pwsh
+        run: |
+          $outputDirectory = Join-Path $env:RUNNER_TEMP 'SolunaRemote-embedded'
+          ./scripts/build-embedded.ps1 -OutputDirectory $outputDirectory
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Integrated Windows application build failed.'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $outputDirectory 'solunaremote.exe'))) {
+            throw 'Integrated Windows application executable was not produced.'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP "SolunaRemote-$env:GITHUB_REF_NAME-windows-embedded.zip"
+          Compress-Archive -Path (Join-Path $outputDirectory '*') -DestinationPath $archive
+
+      - name: Save integrated Windows app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SolunaRemote-${{ github.ref_name }}-windows-embedded
+          path: ${{ runner.temp }}/SolunaRemote-${{ github.ref_name }}-windows-embedded.zip
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build Windows installer
         shell: pwsh
         run: |
@@ -87,7 +154,7 @@ jobs:
             throw 'Windows installer build failed.'
           }
 
-          $installers = @(Get-ChildItem -LiteralPath 'src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File)
+          $installers = @(Get-ChildItem -LiteralPath 'src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis' -Filter '*.exe' -File)
           if ($installers.Count -ne 1) {
             throw "Expected one NSIS installer, found $($installers.Count)."
           }
@@ -96,7 +163,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SolunaRemote-${{ github.ref_name }}-windows-exe
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: src-tauri/target/x86_64-pc-windows-gnu/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
 

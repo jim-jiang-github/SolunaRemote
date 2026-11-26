@@ -573,7 +573,7 @@ fn authorize_on(
     let timeout = Duration::from_secs(35);
     let address = SocketAddr::new(address.into(), port);
     let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(8)).map_err(|error| {
-        format!("无法连接对方设备，请确认对方已开启共享、网络可达且防火墙允许入站连接：{error}")
+        format!("无法连接对方设备的访问服务（{address}），请确认对方已开启共享、网络可达且防火墙允许入站连接：{error}")
     })?;
     tcp.set_read_timeout(Some(timeout))
         .and_then(|_| tcp.set_write_timeout(Some(timeout)))
@@ -786,13 +786,17 @@ impl AccessServer {
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
-        self.shutdown.store(true, Ordering::Release);
+        self.request_stop();
         if let Some(thread) = self.thread.take() {
             thread
                 .join()
                 .map_err(|_| "访问服务线程异常退出。".to_string())?;
         }
         Ok(())
+    }
+
+    pub fn request_stop(&self) {
+        self.shutdown.store(true, Ordering::Release);
     }
 }
 
@@ -859,10 +863,11 @@ fn accept_connections(
             Err(_) => break,
         }
     }
+    drop(listener);
+    listening.store(false, Ordering::Release);
     for worker in workers {
         let _ = worker.join();
     }
-    listening.store(false, Ordering::Release);
 }
 
 struct ActiveConnection(Arc<AtomicUsize>);
@@ -1426,6 +1431,67 @@ mod tests {
         )
         .unwrap();
         assert!(handled.load(Ordering::Acquire));
+        server.stop().unwrap();
+    }
+
+    #[test]
+    fn access_server_supports_repeated_connections_and_restarting_on_the_same_port() {
+        let code = "340382852";
+        let key = password_key("test-password", code).unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let pair_requests = Arc::clone(&requests);
+        let handler: PairHandler = Arc::new(move |_, _| {
+            pair_requests.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let mut server =
+            AccessServer::start_on("127.0.0.1:0", code, &key, Some(Arc::clone(&handler))).unwrap();
+        let address = server.address();
+        for restart in 0..2 {
+            for connection in 0..2 {
+                authorize_on(
+                    Ipv4Addr::LOCALHOST,
+                    address.port(),
+                    code,
+                    "test-password",
+                    None,
+                )
+                .unwrap();
+                let nonce = format!("{restart:016x}{connection:016x}");
+                authorize_on(
+                    Ipv4Addr::LOCALHOST,
+                    address.port(),
+                    code,
+                    "test-password",
+                    Some(("1234", &nonce)),
+                )
+                .unwrap();
+            }
+            server.stop().unwrap();
+            assert!(!server.is_listening());
+            if restart == 0 {
+                server = AccessServer::start_on(address, code, &key, Some(Arc::clone(&handler)))
+                    .unwrap();
+            }
+        }
+        assert_eq!(requests.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
+    fn stopping_access_closes_the_listener_before_waiting_for_incomplete_handshakes() {
+        let code = "340382852";
+        let key = password_key("test-password", code).unwrap();
+        let mut server = AccessServer::start_on("127.0.0.1:0", code, &key, None).unwrap();
+        let stalled = TcpStream::connect(server.address()).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        server.request_stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while server.is_listening() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!server.is_listening());
+        assert!(TcpStream::connect_timeout(&server.address(), Duration::from_millis(200)).is_err());
+        drop(stalled);
         server.stop().unwrap();
     }
 

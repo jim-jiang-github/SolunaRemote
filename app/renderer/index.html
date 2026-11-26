@@ -407,7 +407,9 @@
           hidden
         >
           <div>
-            <strong>有人正在远程控制本机</strong>
+            <strong id="remote-control-alert-title"
+              >有人正在远程控制本机</strong
+            >
             <span id="remote-control-alert-detail"
               >你可以立即断开远程连接。</span
             >
@@ -530,6 +532,20 @@
           请手动选择“网络 > 防火墙”。需要添加应用时，可用定位按钮在 Finder
           中找到当前版本。
         </p>
+        <div id="firewall-uac-guide" class="permission-guide" hidden>
+          <span class="permission-badge" aria-hidden="true">✓</span>
+          <div>
+            <strong>一次授权，仅放行局域网所需连接</strong>
+            <ol>
+              <li>点击下方“授权并开启共享”。</li>
+              <li>在 Windows 提示中核对 SolunaRemote，再选择“是”。</li>
+              <li>验证规则生效后，自动开启共享。</li>
+            </ol>
+            <p>
+              不会关闭防火墙，也不会授予远端设备管理员权限。你可以随时取消。
+            </p>
+          </div>
+        </div>
         <div class="dialog-footer" id="firewall-locate">
           <button class="button secondary" data-action="host-reveal-soluna">
             定位 SolunaRemote.app

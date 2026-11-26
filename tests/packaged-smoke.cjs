@@ -8,6 +8,7 @@ const { launchTauri } = require("./tauri-launch.cjs");
 
 async function main() {
   const msix = process.argv.includes("--msix");
+  const embedded = process.argv.includes("--embedded");
   const directory = path.resolve(
     process.argv[2] ||
       path.join(
@@ -17,23 +18,67 @@ async function main() {
       ),
   );
   const resources = path.join(path.dirname(directory), "resources");
-  for (const library of [
-    "libssl-3-x64.dll",
-    "libcrypto-3-x64.dll",
-    "vcruntime140.dll",
-  ])
-    assert.ok(
-      fs.existsSync(path.join(path.dirname(directory), library)),
-      `Portable application library missing: ${library}`,
+  const applicationDirectory = path.dirname(directory);
+  if (embedded) {
+    for (const library of ["soluna-host.dll", "soluna-stream.dll"])
+      assert.ok(
+        fs.existsSync(path.join(applicationDirectory, library)),
+        library,
+      );
+    const executableFiles = [];
+    function inspect(folder) {
+      for (const item of fs.readdirSync(folder, { withFileTypes: true })) {
+        const file = path.join(folder, item.name);
+        if (item.isDirectory()) inspect(file);
+        else if (/\.exe$/i.test(item.name)) executableFiles.push(file);
+      }
+    }
+    inspect(applicationDirectory);
+    assert.deepEqual(
+      executableFiles.filter(
+        (file) => file !== path.join(applicationDirectory, "uninstall.exe"),
+      ),
+      [directory],
     );
-  for (const resource of [
-    path.join("native", "soluna-stream.exe"),
-    path.join("host", "sunshine.exe"),
-    ...(msix ? [] : [path.join("host-tools", "host-firewall.ps1")]),
-  ])
+    assert.ok(!fs.existsSync(path.join(resources, "native")));
+    for (const legacy of [
+      "sunshine.exe",
+      "release.json",
+      "scripts",
+      "tools",
+      "assets/web",
+    ])
+      assert.ok(!fs.existsSync(path.join(resources, "host", legacy)), legacy);
+  } else {
+    for (const library of ["vcruntime140.dll"])
+      assert.ok(
+        fs.existsSync(path.join(path.dirname(directory), library)),
+        `Portable application library missing: ${library}`,
+      );
+    for (const library of ["libssl-3-x64.dll", "libcrypto-3-x64.dll"])
+      assert.ok(
+        fs.existsSync(path.join(resources, "native", library)),
+        `Native engine library missing: ${library}`,
+      );
+    for (const resource of [
+      path.join("native", "soluna-stream.exe"),
+      path.join("host", "sunshine.exe"),
+      ...(msix ? [] : [path.join("host-tools", "host-firewall.ps1")]),
+    ])
+      assert.ok(
+        fs.existsSync(path.join(resources, resource)),
+        `Portable resource missing: ${resource}`,
+      );
+    const sunshineBuild = JSON.parse(
+      fs.readFileSync(path.join(resources, "host", "release.json"), "utf8"),
+    );
+    assert.equal(sunshineBuild.source, "third-party/Sunshine");
+    assert.match(sunshineBuild.sourceRevision, /^[0-9a-f]{40}$/);
+  }
+  for (const image of ["desktop.png", "box.png"])
     assert.ok(
-      fs.existsSync(path.join(resources, resource)),
-      `Portable resource missing: ${resource}`,
+      fs.existsSync(path.join(resources, "host", "assets", image)),
+      `Sunshine runtime asset missing: ${image}`,
     );
   for (const resource of ["node.exe", "app", "node_modules"])
     assert.ok(
@@ -131,7 +176,7 @@ async function main() {
       ),
     });
     console.log(
-      `${msix ? "Unpacked MSIX" : "Portable"} Tauri Release ${version}: resources, startup, backend and navigation OK.`,
+      `${msix ? "Unpacked MSIX" : embedded ? "Embedded" : "Portable"} Tauri Release ${version}: resources, startup, backend and navigation OK.`,
     );
   } finally {
     await application?.close();
