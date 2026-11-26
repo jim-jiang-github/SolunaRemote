@@ -32,8 +32,14 @@ test("embedded Sunshine patches apply cleanly and reject conflicts", () => {
           cwd: root,
           encoding: "utf8",
         });
+      fs.writeFileSync(file, source.stdout);
+      if (apply("--reverse", "--check").status === 0) {
+        const result = apply("--reverse");
+        assert.equal(result.status, 0, result.stderr);
+      }
+      const unpatchedSource = fs.readFileSync(file, "utf8");
       for (const lineEnding of ["\n", "\r\n"]) {
-        fs.writeFileSync(file, source.stdout.replace(/\r?\n/g, lineEnding));
+        fs.writeFileSync(file, unpatchedSource.replace(/\r?\n/g, lineEnding));
         for (const args of [["--check"], [], ["--reverse", "--check"]]) {
           const result = apply(...args);
           assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
