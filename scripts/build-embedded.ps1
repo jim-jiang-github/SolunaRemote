@@ -31,7 +31,7 @@ $env:AR_x86_64_pc_windows_gnu = 'ar'
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = Join-Path $bin 'g++.exe'
 if (Test-Path Env:\GIT_EXEC_PATH) { Remove-Item Env:\GIT_EXEC_PATH }
 
-$sunshine = Join-Path $root 'third-party\Sunshine'
+$sunshine = Join-Path $root 'submodules\Sunshine'
 foreach ($name in @('sunshine-user-data.patch', 'sunshine-session-status.patch')) {
     $patch = Join-Path $PSScriptRoot "patches\$name"
     & git -C $sunshine apply --ignore-space-change --reverse --check --quiet $patch
@@ -42,7 +42,7 @@ foreach ($name in @('sunshine-user-data.patch', 'sunshine-session-status.patch')
         if ($LASTEXITCODE -ne 0) { throw "Applying embedded Sunshine patch failed: $name" }
     }
 }
-$sunshineBuild = Join-Path $sunshine 'cmake-build-ucrt64'
+$sunshineBuild = Join-Path $sunshine 'cmake-build-ucrt64-submodules'
 $nativeBuild = Join-Path $root 'native\build-embedded-ucrt64'
 $step = Join-Path $PSScriptRoot 'invoke-build-step.ps1'
 $cmake = Join-Path $bin 'cmake.exe'

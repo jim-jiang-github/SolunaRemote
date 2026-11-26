@@ -3,7 +3,7 @@ const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
-const source = path.join(root, "third-party", "Sunshine");
+const source = path.join(root, "submodules", "Sunshine");
 const host = path.join(root, "host");
 const destination = path.join(host, "bin-macos-local");
 const build = path.join(host, "build-macos-local");

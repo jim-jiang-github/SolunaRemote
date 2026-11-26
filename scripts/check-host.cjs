@@ -7,14 +7,14 @@ const root = path.resolve(__dirname, "..", "host", "bin-source");
 const release = JSON.parse(
   fs.readFileSync(path.join(root, "release.json"), "utf8"),
 );
-const source = path.resolve(__dirname, "..", "third-party", "Sunshine");
+const source = path.resolve(__dirname, "..", "submodules", "Sunshine");
 const sourceRevision = execFileSync(
   "git",
   ["-C", source, "rev-parse", "HEAD"],
   { encoding: "utf8" },
 ).trim();
 if (
-  release.source !== "third-party/Sunshine" ||
+  !["submodules/Sunshine", "third-party/Sunshine"].includes(release.source) ||
   release.sourceRevision !== sourceRevision ||
   release.version !== appVersion
 )

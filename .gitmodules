@@ -1,3 +1,3 @@
 [submodule "third-party/Sunshine"]
-	path = third-party/Sunshine
+	path = submodules/Sunshine
 	url = https://github.com/jim-jiang-github/Sunshine.git

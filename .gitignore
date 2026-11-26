@@ -159,7 +159,8 @@ native/installer-layout-*/
 native/bin/
 host/bin/
 host/bin-source/
-third-party/Sunshine/cmake-build-ucrt64-source/
+submodules/Sunshine/cmake-build-ucrt64-source/
+submodules/Sunshine/cmake-build-ucrt64-source-submodules/
 host/bin-macos/
 host/.sunshine-macos-*/
 host/bin-macos-local/

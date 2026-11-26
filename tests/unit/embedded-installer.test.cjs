@@ -16,7 +16,7 @@ test("embedded Sunshine patches apply cleanly and reject conflicts", () => {
         "git",
         [
           "-C",
-          path.resolve("third-party/Sunshine"),
+          path.resolve("submodules/Sunshine"),
           "show",
           `HEAD:${sourcePath}`,
         ],

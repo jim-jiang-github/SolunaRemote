@@ -72,7 +72,11 @@ async function main() {
     const sunshineBuild = JSON.parse(
       fs.readFileSync(path.join(resources, "host", "release.json"), "utf8"),
     );
-    assert.equal(sunshineBuild.source, "third-party/Sunshine");
+    assert.ok(
+      ["submodules/Sunshine", "third-party/Sunshine"].includes(
+        sunshineBuild.source,
+      ),
+    );
     assert.match(sunshineBuild.sourceRevision, /^[0-9a-f]{40}$/);
   }
   for (const image of ["desktop.png", "box.png"])

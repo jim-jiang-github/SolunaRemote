@@ -4,8 +4,8 @@ $root = Split-Path $PSScriptRoot -Parent
 $msysRoot = 'C:\msys64'
 $ucrt = Join-Path $msysRoot 'ucrt64'
 $bin = Join-Path $ucrt 'bin'
-$sunshine = Join-Path $root 'third-party\Sunshine'
-$sunshineBuild = Join-Path $sunshine 'cmake-build-ucrt64-source'
+$sunshine = Join-Path $root 'submodules\Sunshine'
+$sunshineBuild = Join-Path $sunshine 'cmake-build-ucrt64-source-submodules'
 $destination = Join-Path $root 'host\bin-source'
 $marker = Join-Path $destination 'release.json'
 $package = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
@@ -33,7 +33,7 @@ if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') {
 }
 if (Test-Path -LiteralPath $marker) {
     $release = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-    if ($release.source -eq 'third-party/Sunshine' -and
+    if ($release.source -in @('submodules/Sunshine', 'third-party/Sunshine') -and
         $release.sourceRevision -eq $revision -and $release.version -eq $package.version -and
         (Test-Path -LiteralPath (Join-Path $destination 'sunshine.exe') -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $destination 'assets\desktop.png') -PathType Leaf) -and
@@ -60,7 +60,7 @@ $cmakeArguments = @('-S', $sunshine, '-B', $sunshineBuild, '-G', 'Ninja',
     '-DCMAKE_BUILD_TYPE=Release', '-DSUNSHINE_BUILD_EMBEDDED=OFF',
     '-DSUNSHINE_ENABLE_TRAY=OFF', '-DBUILD_DOCS=OFF', '-DBUILD_TESTS=OFF',
     '-DDOTNET_EXECUTABLE=')
-$cachedFfmpeg = @(Get-ChildItem -LiteralPath (Join-Path $sunshine 'cmake-build-ucrt64\_deps') `
+$cachedFfmpeg = @(Get-ChildItem -LiteralPath (Join-Path $sunshine 'cmake-build-ucrt64-submodules\_deps') `
     -Directory -Filter 'ffmpeg-*' -ErrorAction SilentlyContinue |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'ffmpeg\lib\libavcodec.a') })
 if ($cachedFfmpeg.Count -eq 1) {
@@ -141,7 +141,7 @@ try {
         Remove-Item -LiteralPath (Join-Path $temporary 'config') -Recurse -Force
     }
     @{
-        source = 'third-party/Sunshine'
+        source = 'submodules/Sunshine'
         sourceRevision = $revision
         version = $package.version
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $temporary 'release.json') -Encoding ascii

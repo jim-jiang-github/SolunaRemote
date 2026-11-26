@@ -165,7 +165,7 @@ try {
         .readFileSync(
           path.join(
             root,
-            "third-party",
+            "submodules",
             "Sunshine",
             "src_assets",
             "macos",

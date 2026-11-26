@@ -63,7 +63,7 @@ MSVC 构建脚本会检测 `OPENSSL_SRC_PERL`、本地工具目录、默认安�
 未找到时自动下载并校验便携版 Strawberry Perl 到 `native\.tools\strawberry-perl`，无需管理员权限。
 首次下载约 300 MB，需要联网；后续复用本地工具。Perl 类型必须匹配构建目标；不下载 Sunshine 官方 EXE。
 构建前应备份 `src-tauri\resources` 等构建目录中的个人文件。
-Windows EXE 安装程序、MSIX 和直接运行目录均从 `third-party\Sunshine` 锁定的源码子模块编译 Sunshine，
+Windows EXE 安装程序、MSIX 和直接运行目录均从 `submodules\Sunshine` 锁定的源码子模块编译 Sunshine，
 不下载或打包 Sunshine 官方预编译 EXE。Windows EXE 安装包只含一个项目 EXE：
 主机和串流引擎由源码编译为 `soluna-host.dll`、`soluna-stream.dll`，由 SolunaRemote
 自身的内部子进程按需加载，不再打包 `sunshine.exe`、独立串流 EXE 或旧主机 Web UI 资源。
@@ -189,7 +189,7 @@ npm run dist:msix -- -IdentityName "<Package/Identity/Name>" -Publisher "<Packag
 
 该流程会提交商店审核；实际上架时间仍由 Microsoft 认证流程决定。Microsoft Store Developer CLI
 当前仅支持免费商品的自动更新。仅在所有需要发布的源代码与构建脚本都已提交后创建并推送 release tag。
-`third-party/Sunshine` 使用项目维护的 Sunshine fork；发布前必须确保主仓库锁定的子模块提交
+`submodules/Sunshine` 使用项目维护的 Sunshine fork；发布前必须确保主仓库锁定的子模块提交
 已推送到该 fork，且其嵌套子模块提交也可从各自的远端获取。
 macOS DMG 使用临时签名且不会公证；首次下载打开时，macOS 可能要求用户在系统设置中确认。
 
@@ -211,7 +211,7 @@ MSIX 清单通过 `windows.firewallRules` 为本应用的 TCP 47991 / UDP 5353�
 
 macOS 源码构建需要初始化 Sunshine 及其子模块，并安装 CMake、SDL2、FFmpeg、Opus、OpenSSL、
 nlohmann-json、pkg-config、Rust 和 Node.js。在 Mac 上运行 `npm run prepare:host:macos`
-从 `third-party/Sunshine` 编译精简主机，再运行 `npm run start:tauri:macos`
+从 `submodules/Sunshine` 编译精简主机，再运行 `npm run start:tauri:macos`
 启动 Tauri 开发版，或 `npm run dist:tauri:macos` 构建 DMG。Tauri 资源准备会构建并包含
 原生 `soluna-stream`。主机编译阶段会生成临时的 Sunshine.app；资源准备仅提取其中的共享引擎二进制，
 并将引擎、依赖库和必要资源放入唯一的 `SolunaRemote.app`，不再释放或安装独立的 `Sunshine.app`。
