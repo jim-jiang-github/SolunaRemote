@@ -77,17 +77,25 @@ test("macOS permission actions go through the guarded Tauri backend", async () =
 
 test("macOS privacy settings actions are allowed by the backend", () => {
   const source = fs.readFileSync(
-    path.join(__dirname, "../../src-tauri/src/main.rs"),
+    path.join(__dirname, "../../src-tauri/src/commands/mod.rs"),
     "utf8",
   );
-  const allowed = source.match(/let allowed = \[([\s\S]*?)\];/);
-  assert.ok(allowed);
-  assert.match(allowed[1], /"openHostAccessibilitySettings"/);
-  assert.match(source, /"openHostAccessibilitySettings" =>/);
-  assert.match(allowed[1], /"openLocalNetworkSettings"/);
-  assert.match(source, /"openLocalNetworkSettings" =>/);
-  assert.match(allowed[1], /"hostAccessibilityStatus"/);
-  assert.match(source, /"hostAccessibilityStatus" =>/);
+  const registry = source.match(
+    /const COMMANDS: &\[Command\] = &\[([\s\S]*?)\];/,
+  );
+  assert.ok(registry);
+  assert.match(
+    registry[1],
+    /"openHostAccessibilitySettings",\s*system::open_host_accessibility_settings/,
+  );
+  assert.match(
+    registry[1],
+    /"openLocalNetworkSettings",\s*system::open_local_network_settings/,
+  );
+  assert.match(
+    registry[1],
+    /"hostAccessibilityStatus",\s*system::host_accessibility_status/,
+  );
 });
 
 test("titlebar actions ignore interactive controls", async () => {
