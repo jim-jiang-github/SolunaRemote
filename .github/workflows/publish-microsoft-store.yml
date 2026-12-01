@@ -80,9 +80,9 @@ jobs:
           "$perlDirectory" >> $env:GITHUB_PATH
 
       - name: Set up MSYS2 UCRT64
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
-          location: C:\msys64
           msystem: UCRT64
           update: true
           install: >-
@@ -131,13 +131,17 @@ jobs:
 
       - name: Prepare Sunshine host
         shell: pwsh
-        run: ./scripts/prepare-host.ps1
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: ./scripts/prepare-host.ps1 -MsysRoot $env:MSYS2_LOCATION
 
       - name: Build integrated Windows app
         shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $outputDirectory = Join-Path $env:RUNNER_TEMP 'SolunaRemote-embedded'
-          ./scripts/build-embedded.ps1 -OutputDirectory $outputDirectory
+          ./scripts/build-embedded.ps1 -OutputDirectory $outputDirectory -MsysRoot $env:MSYS2_LOCATION
           if ($LASTEXITCODE -ne 0) {
             throw 'Integrated Windows application build failed.'
           }

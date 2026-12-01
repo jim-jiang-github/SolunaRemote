@@ -1,7 +1,10 @@
+param(
+    [string]$MsysRoot = 'C:\msys64'
+)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $root = Split-Path $PSScriptRoot -Parent
-$msysRoot = 'C:\msys64'
 $ucrt = Join-Path $msysRoot 'ucrt64'
 $bin = Join-Path $ucrt 'bin'
 $sunshine = Join-Path $root 'submodules\Sunshine'
