@@ -54,6 +54,14 @@ jobs:
       MSIX_VERSION: ${{ needs.validate-tag.outputs.msix_version }}
 
     steps:
+      - name: Enable Git long paths before checking out submodules
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Failed to enable Git long path support.'
+          }
+
       - name: Check out release source and submodules
         uses: actions/checkout@v4
         with:
