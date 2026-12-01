@@ -170,3 +170,5 @@ host/.sunshine-local-*/
 /src-tauri/resources/
 /src-tauri/target/
 /src-tauri/gen/
+.vscode/settings.json
+/.vscode
