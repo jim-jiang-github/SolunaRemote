@@ -70,7 +70,11 @@ impl Operation {
     }
 }
 
-pub fn connect_password(backend: &Backend, input: &Value) -> Result<Value, String> {
+pub fn connect_password(
+    backend: &Backend,
+    input: &Value,
+    display: Result<(u32, u32), String>,
+) -> Result<Value, String> {
     let request = ConnectRequest::parse(input)?;
     let operation = Operation {
         id: uuid::Uuid::new_v4().to_string(),
@@ -87,7 +91,7 @@ pub fn connect_password(backend: &Backend, input: &Value) -> Result<Value, Strin
         ),
     )?;
 
-    let result = run(backend, &request, &operation);
+    let result = run(backend, &request, &operation, display);
     if result.is_err() {
         if let Ok(mut client) = backend.client.lock() {
             client.clear(&operation.id);
@@ -101,6 +105,7 @@ fn run(
     backend: &Backend,
     request: &ConnectRequest,
     operation: &Operation,
+    display: Result<(u32, u32), String>,
 ) -> Result<Value, String> {
     let target = resolve_target(&request.code)?;
     operation.ensure_active()?;
@@ -109,7 +114,12 @@ fn run(
     if let Ok(mut client) = backend.client.lock() {
         client.update_session(&operation.id, |session| session["app"] = json!(app_name));
     }
-    let settings = backend.store()?.snapshot()?.settings.validate()?;
+    let settings = backend
+        .store()?
+        .snapshot()?
+        .settings
+        .validate()?
+        .for_display(display)?;
     let executable = engine::native_executable(&backend.resources)?;
     engine::validate_native_path(&executable.to_string_lossy())?;
     let launch_params = engine::launch_params(&executable)?;

@@ -342,8 +342,7 @@ impl HostControl {
             return Err("主机正在运行其他应用；请先在被控端结束该应用。".into());
         }
         let (width, height) = settings
-            .resolution
-            .split_once('x')
+            .dimensions()
             .ok_or_else(|| "分辨率设置无效。".to_string())?;
         let mut key = [0_u8; 16];
         let mut iv = [0_u8; 16];
@@ -406,8 +405,8 @@ impl HostControl {
             "gfeVersion": info.gfe_version.unwrap_or_default(),
             "serverCodecs": info.server_codecs.unwrap_or_else(|| "1".into()).parse::<u32>().unwrap_or(1),
             "rtspUrl": rtsp.as_str(),
-            "width": width.parse::<u32>().unwrap_or(1920),
-            "height": height.parse::<u32>().unwrap_or(1080),
+            "width": width,
+            "height": height,
             "fps": settings.fps,
             "bitrate": settings.bitrate,
             "displayMode": settings.display_mode,

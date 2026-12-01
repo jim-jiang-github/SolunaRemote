@@ -53,6 +53,10 @@ class SessionChrome {
         return 210 + panelRows() * 34;
     }
 
+    bool covers(int x, int y, int width) const {
+        return y < height() || (panel && x >= width - 286 && y < height() + panelHeight());
+    }
+
     void initialize(SDL_Window *window) {
 #ifdef _WIN32
         SDL_SetWindowBordered(window, SDL_FALSE);

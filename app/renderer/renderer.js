@@ -18,6 +18,7 @@
   let removeId = null;
   let toastTimer;
   let refreshing = false;
+  let autoStartAttempted = false;
   const themeToggle = document.querySelector("#theme-toggle");
   const themeStorageKey = "soluna-icon-theme";
 
@@ -103,6 +104,9 @@
     remoteAlert.hidden = !remoteActive && !remoteStatusError;
     content.hidden = remoteActive;
     document.documentElement.dataset.remoteControlActive = String(remoteActive);
+    document.documentElement.dataset.remoteControlAlert = String(
+      !remoteAlert.hidden,
+    );
     document.querySelector("#remote-control-alert-title").textContent =
       remoteActive ? "有人正在远程控制本机" : "无法确认远程连接状态";
     document.querySelector("#remote-control-alert-detail").textContent =
@@ -217,7 +221,7 @@
             <div class="local-password-field"><label for="local-password">访问密码<span>${access.passwordConfigured ? (access.passwordMode === "temporary" ? "临时密码 · 重启刷新" : "固定密码") : "请设置一个访问密码"}</span></label><div class="password-input-wrap"><input id="local-password" name="password" type="${localPasswordVisible ? "text" : "password"}" required maxlength="128" autocomplete="new-password" placeholder="${access.passwordConfigured ? "••••••••" : "输入本设备的连接密码"}" value="${escape(localPassword)}" ${disabled(running || busy)} /><button class="password-visibility" type="button" data-action="show-host-password" aria-label="${localPasswordVisible ? "隐藏密码" : "显示密码"}" title="${localPasswordVisible ? "隐藏密码" : "显示密码"}" ${disabled(!access.passwordConfigured && !localPassword)}>${icon(localPasswordVisible ? "eye-off" : "eye")}</button></div></div>
             <button class="button secondary" type="submit" ${disabled(running || busy)}>设置固定密码</button>
           </form>
-          <p class="assist-inline-note" role="status" aria-live="polite">${hostTogglePending && hostStartupStage ? `${escape(hostStartupStage)} · 已等待 ${Math.max(0, Math.floor((Date.now() - hostStartupStartedAt) / 1000))} 秒。首次启动可能较慢，请勿重复点击。` : running ? "其他设备现在可以使用本设备 ID 与访问密码连接。" : state.host.firewallManagedByInstaller ? "安装时已配置局域网规则，开启共享无需管理员授权。仅允许本地子网连接。" : "开启前须设置访问密码；便携版首次开启可能需要系统管理员授权。仅允许本地子网连接。"}</p>
+          <p class="assist-inline-note" role="status" aria-live="polite">${hostTogglePending && hostStartupStage ? `${escape(hostStartupStage)} · 已等待 ${Math.max(0, Math.floor((Date.now() - hostStartupStartedAt) / 1000))} 秒。首次启动可能较慢，请勿重复点击。` : running ? "其他设备现在可以使用本设备 ID 与访问密码连接。下次启动应用时将自动开启；关闭开关可取消。" : state.host.resumeSharing ? "上次已开启协助，自动恢复未完成；请检查权限或手动开启。" : state.host.firewallManagedByInstaller ? "安装时已配置局域网规则，开启共享无需管理员授权。仅允许本地子网连接。" : "开启前须设置访问密码；便携版首次开启可能需要系统管理员授权。仅允许本地子网连接。"} ${!running && !busy && state.host.resumeSharing ? button("取消下次自动开启", "host-stop", "secondary") : ""}</p>
         </div>
       </section>
       <section class="assist-panel partner-assist">
@@ -257,7 +261,7 @@
       values
         .map(
           (value) =>
-            `<option value="${value}" ${chosen === value ? "selected" : ""}>${labels[value] || value}</option>`,
+            `<option value="${escape(value)}" ${chosen === value ? "selected" : ""}>${escape(labels[value] || value)}</option>`,
         )
         .join("");
     return `
@@ -266,13 +270,13 @@
         <div class="settings-section">
           <h2>画面与性能</h2><p>第一版使用内网优化的桌面绝对鼠标模式，不会自动修改远端显示器分辨率。</p>
           <div class="form-grid">
-            <label>分辨率<select name="resolution" aria-label="分辨率">${options(["1280x720", "1920x1080", "2560x1440", "3840x2160"], s.resolution, { "1280x720": "1280 × 720 · HD", "1920x1080": "1920 × 1080 · FHD", "2560x1440": "2560 × 1440 · QHD", "3840x2160": "3840 × 2160 · 4K" })}</select></label>
+            <label>分辨率<select name="resolution" aria-label="分辨率">${options([...new Set(["auto", "1280x720", "1920x1080", "2560x1440", "3840x2160", s.resolution])], s.resolution, { auto: "自动 · 匹配本机主显示器", "1280x720": "1280 × 720 · HD", "1920x1080": "1920 × 1080 · FHD", "2560x1440": "2560 × 1440 · QHD", "3840x2160": "3840 × 2160 · 4K" })}</select></label>
             <label>帧率<select name="fps" aria-label="帧率">${options([30, 60, 90, 120], s.fps, { 30: "30 FPS", 60: "60 FPS · 推荐", 90: "90 FPS", 120: "120 FPS" })}</select></label>
             <label>码率（Mbps）<input name="bitrate" type="number" min="1" max="150" step="1" value="${s.bitrate / 1000}" required/></label>
             <label>窗口模式<select name="displayMode" aria-label="窗口模式">${options(["borderless", "fullscreen", "windowed"], s.displayMode, { borderless: "无边框全屏 · 推荐", fullscreen: "独占全屏", windowed: "窗口模式" })}</select></label>
             <label>视频编码<select name="codec" aria-label="视频编码">${options(["auto", "H.264", "HEVC", "AV1"], s.codec, { auto: "自动协商 · 推荐" })}</select></label>
           </div>
-          <span class="field-help">1080p / 60 FPS 建议 20 Mbps；更高分辨率和编码需双方硬件支持。</span>
+          <span class="field-help">新配置默认自动分辨率和 50 Mbps；已有设置保持不变，可手动调整。自动模式按主显示器计算，最高 3840 × 2160；高画质需要足够的网络带宽及双方硬件支持。</span>
         </div>
         <p class="form-error" id="settings-error" role="alert"></p>
         <div class="settings-bottom"><span class="field-help">数据仅保存在当前系统用户的应用目录中。</span><button type="submit" class="button primary">${icon("check")}保存设置</button></div>
@@ -309,17 +313,6 @@
 
   function renderContent() {
     if (!state) return;
-    const labels = {
-      assist: "远程协助",
-      detail: selected()?.name || "设备详情",
-      settings: "设置",
-      host: "本机共享",
-      guide: "连接指南",
-    };
-    document.querySelector("#breadcrumb").innerHTML =
-      route === "assist"
-        ? "远程协助"
-        : `远程协助 <span>/</span> ${escape(labels[route] || "远程桌面")}`;
     content.innerHTML =
       route === "assist"
         ? overview()
@@ -426,6 +419,19 @@
     }
   }
 
+  function restoreSharing() {
+    if (autoStartAttempted) return;
+    autoStartAttempted = true;
+    if (!state.host.resumeSharing || state.host.phase !== "stopped") return;
+    if (!state.host.available || !state.host.access.passwordConfigured) {
+      notify("无法自动开启远程协助，请检查共享引擎和访问密码。");
+      return;
+    }
+    startHost().catch((error) =>
+      notify(`自动开启远程协助失败：${error.message}`),
+    );
+  }
+
   const actions = {
     "toggle-theme": () => {
       const nextTheme =
@@ -464,7 +470,6 @@
     refresh: async () => {
       if (refreshing) return;
       refreshing = true;
-      document.querySelector("#refresh-button").disabled = true;
       try {
         await window.lan.call(
           "refresh",
@@ -472,7 +477,6 @@
         );
       } finally {
         refreshing = false;
-        document.querySelector("#refresh-button").disabled = false;
       }
     },
     "retry-state": async () => {
@@ -480,6 +484,7 @@
         const next = await window.lan.call("state");
         if (!applyState(next))
           throw new Error("应用未返回有效状态，请稍后重试。");
+        restoreSharing();
         await actions.refresh();
       } catch (error) {
         if (!state) showStateLoadError(error);
@@ -802,6 +807,7 @@
     .then((data) => {
       if (!applyState(data))
         throw new Error("应用未返回有效状态，请退出后重新打开。");
+      restoreSharing();
       if (data.microsoftStoreBuild) {
         window.lan
           .call("checkStoreUpdates")

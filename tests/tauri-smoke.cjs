@@ -161,8 +161,6 @@ async function main() {
     assert.equal(appState.version, version);
     assert.equal(appState.engines.nativeAvailable, true);
     assert.equal(appState.host.available, true);
-    await expect(page.getByRole("heading", { name: "远程协助" })).toBeVisible();
-    await expect(page.locator("#breadcrumb")).toHaveText("远程协助");
     await expect(page.locator("#content .page-heading")).toHaveCount(0);
     await expect(page.locator(".statusbar-notice")).toHaveText(
       "当前为本地版：连接只走局域网，不使用账号、云端中转或公网服务。",

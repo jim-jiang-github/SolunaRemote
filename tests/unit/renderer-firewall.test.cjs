@@ -17,6 +17,7 @@ async function setup(
   platform = "macos",
   firewallManagedByPackage = false,
   firewallManagedByInstaller = false,
+  initial = {},
 ) {
   const nodes = new Map();
   function node(selector) {
@@ -50,15 +51,17 @@ async function setup(
       firewallManagedByPackage,
       firewallManagedByInstaller,
       phase: "stopped",
+      resumeSharing: initial.resumeSharing ?? false,
       available: true,
       remoteActive: false,
       access: { passwordConfigured: true, code: "123456789" },
     },
   };
   const backend = {
-    allowed: false,
+    allowed: initial.allowed ?? false,
     accessibilityAllowed: true,
     failure: null,
+    startFailure: initial.startFailure ?? null,
     connectFailure: null,
     check: null,
     onState: null,
@@ -81,12 +84,15 @@ async function setup(
         throw new Error(backend.connectFailure);
       if (backend.failure) throw new Error(backend.failure);
       if (method === "hostStart") {
+        if (backend.startFailure) throw new Error(backend.startFailure);
         if (backend.start) await backend.start();
         snapshot.host.phase = "running";
+        snapshot.host.resumeSharing = true;
         backend.onState(snapshot);
       }
       if (method === "hostStop") {
         snapshot.host.phase = "stopped";
+        snapshot.host.resumeSharing = false;
         snapshot.host.remoteActive = false;
         backend.onState(snapshot);
       }
@@ -119,9 +125,12 @@ async function setup(
       },
     },
     localStorage: { getItem: () => null },
+    requestAnimationFrame: (callback) => callback(),
+    setTimeout: (callback) => callback(),
     console,
   });
   await new Promise((resolve) => setImmediate(resolve));
+  const startupCalls = [...calls];
   calls.length = 0;
   const click = (dataset) =>
     handlers.click({ target: { closest: () => ({ dataset }) } });
@@ -133,8 +142,52 @@ async function setup(
       },
       preventDefault() {},
     });
-  return { node, calls, backend, click, connect, snapshot };
+  return { node, calls, startupCalls, backend, click, connect, snapshot };
 }
+
+test("previously enabled sharing resumes once and can be switched off", async () => {
+  const { startupCalls, snapshot, click } = await setup(
+    "windows",
+    true,
+    false,
+    {
+      resumeSharing: true,
+    },
+  );
+  assert.equal(
+    startupCalls.filter((method) => method === "hostStart").length,
+    1,
+  );
+  assert.equal(snapshot.host.phase, "running");
+  await click({ action: "host-toggle" });
+  assert.equal(snapshot.host.resumeSharing, false);
+  const reopened = await setup("windows", true, false, {
+    resumeSharing: snapshot.host.resumeSharing,
+  });
+  assert.equal(reopened.startupCalls.includes("hostStart"), false);
+});
+
+test("failed automatic sharing remains disabled and can be cancelled", async () => {
+  const { startupCalls, node, click, snapshot, backend } = await setup(
+    "windows",
+    true,
+    false,
+    { resumeSharing: true, startFailure: "startup failed" },
+  );
+  assert.equal(
+    startupCalls.filter((method) => method === "hostStart").length,
+    1,
+  );
+  assert.equal(snapshot.host.phase, "stopped");
+  assert.match(
+    node("#toast").textContent,
+    /自动开启远程协助失败：startup failed/,
+  );
+  assert.match(node("#content").innerHTML, /取消下次自动开启/);
+  backend.startFailure = null;
+  await click({ action: "host-stop" });
+  assert.equal(snapshot.host.resumeSharing, false);
+});
 
 test("macOS opens local network settings only after an explicit permission denial", async () => {
   const { backend, click, calls, connect, node, snapshot } = await setup();

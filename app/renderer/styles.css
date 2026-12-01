@@ -369,34 +369,6 @@ button:not(:disabled):active {
   border-radius: 16px 0 0;
   border-top: 1px solid #e7edf5;
 }
-.workspace-toolbar {
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 23px;
-  border-bottom: 1px solid #f0f3f8;
-  flex-shrink: 0;
-}
-.breadcrumb {
-  color: #66778f;
-  font-size: 11px;
-  font-weight: 600;
-  margin: 0;
-}
-.breadcrumb span {
-  color: #c1cbd9;
-  margin: 0 12px;
-}
-.toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.save-hint {
-  font-size: 10px;
-  color: #a2adbd;
-}
 .content {
   flex: 1;
   min-height: 0;
@@ -439,6 +411,9 @@ button:not(:disabled):active {
 }
 :root[data-remote-control-active="true"] .remote-control-alert strong {
   font-size: 16px;
+}
+:root[data-remote-control-alert="true"] .local-assist .assist-panel-heading {
+  display: none;
 }
 .statusbar {
   height: 24px;
@@ -1686,14 +1661,8 @@ dialog::backdrop {
   .content {
     padding: 16px 18px 20px;
   }
-  .workspace-toolbar {
-    padding: 0 17px;
-  }
   .privacy-indicator {
     margin-right: 5px;
-  }
-  .save-hint {
-    display: none;
   }
   .assist-grid {
     gap: 12px;
@@ -1812,7 +1781,6 @@ dialog::backdrop {
   background: #213a61;
   color: #a8c7ff;
 }
-[data-icon-theme="dark"] .workspace-toolbar,
 [data-icon-theme="dark"] .statusbar {
   background: #121d30;
   border-color: #26344a;
@@ -1823,7 +1791,6 @@ dialog::backdrop {
   background: #382322;
   color: #ffc0b8;
 }
-[data-icon-theme="dark"] .breadcrumb,
 [data-icon-theme="dark"] .page-heading h1,
 [data-icon-theme="dark"] .device-title-row h1,
 [data-icon-theme="dark"] .assist-panel-heading h2,
@@ -1836,11 +1803,9 @@ dialog::backdrop {
 [data-icon-theme="dark"] .dialog-header h2 {
   color: #e2eaf5;
 }
-[data-icon-theme="dark"] .breadcrumb span,
 [data-icon-theme="dark"] .page-heading p,
 [data-icon-theme="dark"] .assist-panel-heading p,
 [data-icon-theme="dark"] .assist-card p,
-[data-icon-theme="dark"] .save-hint,
 [data-icon-theme="dark"] .device-open p,
 [data-icon-theme="dark"] .card-footer,
 [data-icon-theme="dark"] .empty-state p,

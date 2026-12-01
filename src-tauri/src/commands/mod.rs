@@ -16,7 +16,6 @@ use tauri::State;
 
 /// What a handler may use: the application, the backend, and the request input.
 pub struct Context {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub app: tauri::AppHandle,
     pub backend: Arc<Backend>,
     pub input: Value,

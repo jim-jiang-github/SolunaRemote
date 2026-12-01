@@ -50,6 +50,7 @@ pub fn snapshot(backend: &Backend) -> Result<Value, String> {
             "firewallManagedByInstaller": firewall::installer_firewall_ready(&backend.resources)?,
             "available": host.available(),
             "phase": host.phase(),
+            "resumeSharing": data.resume_sharing,
             "error": host.error(),
             "remoteActive": remote_active,
             "remoteStatusError": remote_status_error,

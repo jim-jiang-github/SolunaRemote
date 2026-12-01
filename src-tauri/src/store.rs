@@ -15,6 +15,8 @@ struct Persisted {
     settings: Settings,
     #[serde(default)]
     credentials: HashMap<String, SavedCredential>,
+    #[serde(default)]
+    resume_sharing: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -87,6 +89,7 @@ impl Store {
                 devices: Vec::new(),
                 settings: Settings::default(),
                 credentials: HashMap::new(),
+                resume_sharing: false,
             },
             Err(error) => return Err(format!("无法读取设备数据，原文件已保留：{error}")),
         };
@@ -101,6 +104,7 @@ impl Store {
         Ok(PersistedSnapshot {
             devices: self.data.devices.clone(),
             settings: self.data.settings.clone(),
+            resume_sharing: self.data.resume_sharing,
         })
     }
 
@@ -247,6 +251,15 @@ impl Store {
         self.commit(next)
     }
 
+    pub fn resume_sharing(&mut self, enabled: bool) -> Result<(), String> {
+        if self.data.resume_sharing == enabled {
+            return Ok(());
+        }
+        let mut next = self.data.clone();
+        next.resume_sharing = enabled;
+        self.commit(next)
+    }
+
     pub fn shortcut(&mut self, device_id: &str, name: String, app: String) -> Result<(), String> {
         let name = crate::validation::text(name, "快捷方式名称", 48)?;
         let app = crate::validation::app_name(app)?;
@@ -293,6 +306,7 @@ impl Store {
 pub struct PersistedSnapshot {
     pub devices: Vec<Device>,
     pub settings: Settings,
+    pub resume_sharing: bool,
 }
 
 impl PersistedSnapshot {
@@ -310,6 +324,42 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         std::env::temp_dir().join(format!("solunaremote-store-{}", Uuid::new_v4()))
+    }
+
+    #[test]
+    fn sharing_preference_persists_and_defaults_off_for_existing_files() {
+        let directory = temp_dir();
+        let mut store = Store::open(&directory).unwrap();
+        assert!(!store.snapshot().unwrap().resume_sharing);
+        store.resume_sharing(true).unwrap();
+        assert!(
+            Store::open(&directory)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .resume_sharing
+        );
+        store.resume_sharing(false).unwrap();
+        assert!(
+            !Store::open(&directory)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .resume_sharing
+        );
+        let file = directory.join("devices.json");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        value.as_object_mut().unwrap().remove("resumeSharing");
+        fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(
+            !Store::open(&directory)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .resume_sharing
+        );
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

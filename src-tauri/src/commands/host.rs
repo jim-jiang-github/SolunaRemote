@@ -35,11 +35,37 @@ pub fn start(context: &Context) -> Result<Value, String> {
         );
     };
     sharing::start(&context.backend, &progress)?;
+    if let Err(error) = context
+        .backend
+        .store()
+        .and_then(|mut store| store.resume_sharing(true))
+    {
+        return match sharing::stop(&context.backend) {
+            Ok(()) => Err(format!("无法保存自动开启设置，共享已停止：{error}")),
+            Err(stop_error) => Err(format!(
+                "无法保存自动开启设置：{error}；停止共享失败：{stop_error}"
+            )),
+        };
+    }
     Ok(Value::Null)
 }
 
 pub fn stop(context: &Context) -> Result<Value, String> {
-    sharing::stop(&context.backend)?;
+    let preference = context
+        .backend
+        .store()
+        .and_then(|mut store| store.resume_sharing(false));
+    let stopped = sharing::stop(&context.backend);
+    match (preference, stopped) {
+        (Ok(()), Ok(())) => {}
+        (Err(error), Ok(())) => return Err(format!("共享已停止，但无法保存关闭状态：{error}")),
+        (Ok(()), Err(error)) => return Err(error),
+        (Err(error), Err(stop_error)) => {
+            return Err(format!(
+                "无法保存关闭状态：{error}；停止共享失败：{stop_error}"
+            ))
+        }
+    }
     Ok(Value::Null)
 }
 

@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
 
-pub const RESOLUTIONS: &[&str] = &["1280x720", "1920x1080", "2560x1440", "3840x2160"];
+/// Streams at the resolution of the primary local display.
+pub const AUTO_RESOLUTION: &str = "auto";
 pub const FRAME_RATES: &[u32] = &[30, 60, 90, 120];
+const MAX_STREAM_SIZE: (u32, u32) = (3840, 2160);
+const MIN_STREAM_SIZE: (u32, u32) = (320, 240);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -20,9 +23,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             moonlight_path: String::new(),
-            resolution: "1920x1080".into(),
+            resolution: AUTO_RESOLUTION.into(),
             fps: 60,
-            bitrate: 20_000,
+            bitrate: 50_000,
             display_mode: "borderless".into(),
             codec: "auto".into(),
         }
@@ -31,7 +34,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn validate(self) -> Result<Self, String> {
-        if !RESOLUTIONS.contains(&self.resolution.as_str()) {
+        if self.resolution != AUTO_RESOLUTION && self.dimensions().is_none() {
             return Err("不支持的分辨率。".into());
         }
         if !FRAME_RATES.contains(&self.fps) {
@@ -51,6 +54,44 @@ impl Settings {
         }
         Ok(self)
     }
+
+    /// The explicit stream size, or `None` while the resolution is automatic or invalid.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        let (width, height) = self.resolution.split_once('x')?;
+        let (width, height) = (width.parse().ok()?, height.parse().ok()?);
+        ((MIN_STREAM_SIZE.0..=MAX_STREAM_SIZE.0).contains(&width)
+            && (MIN_STREAM_SIZE.1..=MAX_STREAM_SIZE.1).contains(&height)
+            && width % 2 == 0
+            && height % 2 == 0)
+            .then_some((width, height))
+    }
+
+    /// Replaces an automatic resolution with one that fits the primary display.
+    pub fn for_display(mut self, display: Result<(u32, u32), String>) -> Result<Self, String> {
+        if self.resolution == AUTO_RESOLUTION {
+            let (width, height) = stream_size(display?)?;
+            self.resolution = format!("{width}x{height}");
+        }
+        Ok(self)
+    }
+}
+
+/// Scale down without rotating or distorting the display, then round to even pixels.
+fn stream_size((width, height): (u32, u32)) -> Result<(u32, u32), String> {
+    let (max_width, max_height) = (u64::from(MAX_STREAM_SIZE.0), u64::from(MAX_STREAM_SIZE.1));
+    let (width, height) = (u64::from(width), u64::from(height));
+    let (width, height) = if width <= max_width && height <= max_height {
+        (width, height)
+    } else if width * max_height > max_width * height {
+        (max_width, height * max_width / width)
+    } else {
+        (width * max_height / height, max_height)
+    };
+    let size = ((width & !1) as u32, (height & !1) as u32);
+    if size.0 < MIN_STREAM_SIZE.0 || size.1 < MIN_STREAM_SIZE.1 {
+        return Err("本机主显示器尺寸不支持自动分辨率，请手动选择分辨率。".into());
+    }
+    Ok(size)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -218,6 +259,54 @@ mod tests {
         }
         .validate()
         .is_err());
+        for resolution in ["auto", "1920x1080", "2560x1600"] {
+            let settings = Settings {
+                resolution: resolution.into(),
+                ..Settings::default()
+            };
+            assert!(settings.validate().is_ok(), "{resolution}");
+        }
+        for resolution in ["", "1920", "1921x1080", "100x100", "7680x4320", "axb"] {
+            let settings = Settings {
+                resolution: resolution.into(),
+                ..Settings::default()
+            };
+            assert!(settings.validate().is_err(), "{resolution}");
+        }
+    }
+
+    #[test]
+    fn automatic_resolution_follows_primary_display_without_distortion() {
+        let resolve = |display| Settings::default().for_display(Ok(display));
+        for (display, expected) in [
+            ((1920, 1080), "1920x1080"),
+            ((1440, 2560), "1214x2160"),
+            ((5120, 2880), "3840x2160"),
+            ((5120, 1440), "3840x1080"),
+            ((3024, 1964), "3024x1964"),
+            ((1367, 769), "1366x768"),
+        ] {
+            let settings = resolve(display).unwrap();
+            assert_eq!(settings.resolution, expected);
+            assert!(settings.dimensions().is_some());
+        }
+        for display in [(0, 0), (8000, 300), (300, 8000)] {
+            assert!(resolve(display).is_err());
+        }
+        assert!(Settings::default()
+            .for_display(Err("monitor error".into()))
+            .is_err());
+        let fixed = Settings {
+            resolution: "1280x720".into(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            fixed
+                .for_display(Err("monitor error".into()))
+                .unwrap()
+                .resolution,
+            "1280x720"
+        );
     }
 
     #[test]
@@ -229,6 +318,14 @@ mod tests {
             .unwrap()
             .get("nativePath")
             .is_none());
+    }
+
+    #[test]
+    fn saved_quality_settings_are_preserved() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"resolution":"1920x1080","bitrate":20000}"#).unwrap();
+        assert_eq!(settings.resolution, "1920x1080");
+        assert_eq!(settings.bitrate, 20_000);
     }
 
     #[test]

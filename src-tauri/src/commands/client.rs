@@ -5,7 +5,16 @@ use crate::client;
 use serde_json::{json, Value};
 
 pub fn connect_password(context: &Context) -> Result<Value, String> {
-    client::connect_password(&context.backend, &context.input)
+    let display = context
+        .app
+        .primary_monitor()
+        .map_err(|error| format!("无法获取本机主显示器：{error}"))
+        .and_then(|monitor| {
+            monitor
+                .map(|monitor| (monitor.size().width, monitor.size().height))
+                .ok_or_else(|| "无法识别本机主显示器，请手动选择分辨率。".to_string())
+        });
+    client::connect_password(&context.backend, &context.input, display)
 }
 
 pub fn cancel_connect(context: &Context) -> Result<Value, String> {

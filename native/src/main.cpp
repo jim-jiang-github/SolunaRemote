@@ -309,6 +309,7 @@ struct Player {
     SDL_Renderer *renderer = nullptr;
     SDL_Texture *texture = nullptr;
     SDL_Rect viewport{0, 0, 1, 1};
+    bool cursorHidden = false;
     std::set<int> pressedKeys;
     std::set<int> pressedButtons;
     bool useHardware = true;
@@ -608,6 +609,19 @@ struct Player {
             LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
         pressedKeys.clear();
         pressedButtons.clear();
+    }
+    // The stream already shows the remote cursor, so the local one is hidden over the picture.
+    void updateCursor(bool selfTest) {
+        int x, y, width, height;
+        SDL_GetMouseState(&x, &y);
+        SDL_GetWindowSize(window, &width, &height);
+        const bool hide = !selfTest && connected && texture && SDL_GetMouseFocus() == window &&
+                          !chrome.covers(x, y, width) && x >= viewport.x && y >= viewport.y &&
+                          x < viewport.x + viewport.w && y < viewport.y + viewport.h;
+        if (hide != cursorHidden) {
+            SDL_ShowCursor(hide ? SDL_DISABLE : SDL_ENABLE);
+            cursorHidden = hide;
+        }
     }
     void handle(const SDL_Event &event, bool selfTest) {
         if (event.type == SDL_QUIT) {
@@ -943,6 +957,7 @@ struct Player {
                 SDL_Event event;
                 while (SDL_PollEvent(&event))
                     handle(event, selfTest);
+                updateCursor(selfTest);
                 if (!selfTest && stopRequested())
                     quit = true;
                 auto now = std::chrono::steady_clock::now();
