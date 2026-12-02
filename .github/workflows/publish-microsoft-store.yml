@@ -237,6 +237,7 @@ jobs:
             boost \
             cmake \
             ffmpeg \
+            icu4c \
             miniupnpc \
             nlohmann-json \
             ninja \
@@ -256,13 +257,16 @@ jobs:
           ffmpeg_prefix="$(brew --prefix ffmpeg)"
           sdl_prefix="$(brew --prefix sdl2)"
           nlohmann_prefix="$(brew --prefix nlohmann-json)"
+          icu_prefix="$(brew --prefix icu4c)"
 
           echo "OPENSSL_ROOT_DIR=$openssl_prefix" >> "$GITHUB_ENV"
           echo "Opus_ROOT_DIR=$opus_prefix" >> "$GITHUB_ENV"
           echo "Qt6_DIR=$qt_prefix/lib/cmake/Qt6" >> "$GITHUB_ENV"
           echo "Qt6Svg_DIR=$qtsvg_prefix/lib/cmake/Qt6Svg" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$openssl_prefix:$opus_prefix:$qt_prefix:$qtsvg_prefix:$ffmpeg_prefix:$sdl_prefix:$nlohmann_prefix" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$ffmpeg_prefix/lib/pkgconfig:$opus_prefix/lib/pkgconfig:$openssl_prefix/lib/pkgconfig:$sdl_prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$openssl_prefix:$opus_prefix:$qt_prefix:$qtsvg_prefix:$ffmpeg_prefix:$sdl_prefix:$nlohmann_prefix:$icu_prefix" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$ffmpeg_prefix/lib/pkgconfig:$opus_prefix/lib/pkgconfig:$openssl_prefix/lib/pkgconfig:$sdl_prefix/lib/pkgconfig:$icu_prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "CPPFLAGS=-I$icu_prefix/include" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-L$icu_prefix/lib" >> "$GITHUB_ENV"
 
       - name: Install Node.js dependencies
         run: npm ci
