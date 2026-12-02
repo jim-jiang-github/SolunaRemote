@@ -75,6 +75,7 @@ if (Test-Path -LiteralPath (Join-Path $existingMoonlight '.git')) {
 & $step -Title '[5/7] Compiling native streaming client' -FilePath $cmake -ArgumentList @(
     '--build', $nativeBuild, '--target', 'soluna-stream', '--parallel', '4')
 
+& (Join-Path $PSScriptRoot 'prepare-tauri.ps1')
 if (-not $env:MAKEFLAGS) { $env:MAKEFLAGS = '-j4' }
 & $step -Title '[6/7] Compiling Rust application and static OpenSSL (first build can be slow)' `
     -FilePath (Get-Command cargo.exe -ErrorAction Stop).Source -ArgumentList @(
