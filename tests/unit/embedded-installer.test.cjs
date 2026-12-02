@@ -85,7 +85,7 @@ test(
       );
       const embedded = path.join(root, "scripts", "build-embedded.ps1");
       const fixture =
-        "param($OutputDirectory, $MsysRoot)\nNew-Item -ItemType Directory -Path \"$OutputDirectory\\resources\\host\\assets\" -Force | Out-Null\nforeach ($name in @('solunaremote.exe', 'soluna-host.dll', 'soluna-stream.dll')) { New-Item -ItemType File -Path (Join-Path $OutputDirectory $name) | Out-Null }\nNew-Item -ItemType File -Path \"$OutputDirectory\\resources\\host\\assets\\desktop.png\" | Out-Null\n";
+        "param($OutputDirectory, $MsysRoot)\nSet-Content -LiteralPath $env:MSYS2_CAPTURE -Value $MsysRoot\nNew-Item -ItemType Directory -Path \"$OutputDirectory\\resources\\host\\assets\" -Force | Out-Null\nforeach ($name in @('solunaremote.exe', 'soluna-host.dll', 'soluna-stream.dll')) { New-Item -ItemType File -Path (Join-Path $OutputDirectory $name) | Out-Null }\nNew-Item -ItemType File -Path \"$OutputDirectory\\resources\\host\\assets\\desktop.png\" | Out-Null\n";
       fs.writeFileSync(embedded, fixture);
       fs.writeFileSync(
         path.join(root, "bin", "npx.cmd"),
@@ -105,6 +105,8 @@ test(
             cwd: root,
             env: {
               ...process.env,
+              MSYS2_LOCATION: path.join(root, "MSYS2 SDK"),
+              MSYS2_CAPTURE: path.join(root, "msys2-location.txt"),
               PATH: `${path.join(root, "bin")};${process.env.PATH}`,
             },
             encoding: "utf8",
@@ -114,6 +116,10 @@ test(
       const success = run();
       assert.ifError(success.error);
       assert.equal(success.status, 0, success.stderr);
+      assert.equal(
+        fs.readFileSync(path.join(root, "msys2-location.txt"), "utf8").trim(),
+        path.join(root, "MSYS2 SDK"),
+      );
       const layout = path.join(
         root,
         "native",

@@ -1,8 +1,11 @@
 param(
-    [string]$MsysRoot = 'C:\msys64'
+    [string]$MsysRoot = $env:MSYS2_LOCATION
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($MsysRoot)) {
+    $MsysRoot = 'C:\msys64'
+}
 $root = Split-Path $PSScriptRoot -Parent
 $layout = Join-Path $root "native\installer-layout-$([guid]::NewGuid().ToString('N'))"
 & (Join-Path $PSScriptRoot 'build-embedded.ps1') -OutputDirectory $layout -MsysRoot $MsysRoot
